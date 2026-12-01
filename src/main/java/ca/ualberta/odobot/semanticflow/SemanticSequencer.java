@@ -6,7 +6,7 @@ import ca.ualberta.odobot.semanticflow.exceptions.MissingSessionId;
 import ca.ualberta.odobot.semanticflow.exceptions.MissingTimestamp;
 import ca.ualberta.odobot.semanticflow.mappers.impl.*;
 import ca.ualberta.odobot.semanticflow.model.*;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import edu.stanford.nlp.pipeline.StanfordCoreNLP;
 import io.vertx.core.json.JsonObject;
 import org.slf4j.Logger;
@@ -60,8 +60,8 @@ public class SemanticSequencer {
 
     };
 
-    public SemanticSequencer(SqliteService sqliteService){
-        this.clickEventMapper = new ClickEventMapper(sqliteService);
+    public SemanticSequencer(StorageService storageService){
+        this.clickEventMapper = new ClickEventMapper(storageService);
     }
 
     /**

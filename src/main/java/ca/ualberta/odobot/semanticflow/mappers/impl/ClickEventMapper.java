@@ -4,7 +4,7 @@ import ca.ualberta.odobot.common.Utils;
 import ca.ualberta.odobot.semanticflow.mappers.JsonMapper;
 import ca.ualberta.odobot.semanticflow.model.ClickEvent;
 import ca.ualberta.odobot.semanticflow.model.InteractionType;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.json.JsonObject;
 import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
@@ -26,12 +26,12 @@ public class ClickEventMapper extends JsonMapper<ClickEvent> {
     private static final String ELEMENT_BASEURI_FIELD = "baseURI";
     private static final String ELEMENT_ID_FIELD = "id";
 
-    private SqliteService sqliteService;
+    private StorageService storageService;
 
     public ClickEventMapper(){}
 
-    public ClickEventMapper(SqliteService sqliteService) {
-        this.sqliteService = sqliteService;
+    public ClickEventMapper(StorageService storageService) {
+        this.storageService = storageService;
     }
 
     @Override
@@ -49,12 +49,12 @@ public class ClickEventMapper extends JsonMapper<ClickEvent> {
 
         //Note: assess annotation after result.setXpath so that the raw xpath can be processed/truncated first.
         Element triggerElement = result.getTriggerElement();
-        if(sqliteService != null && triggerElement != null && triggerElement.tagName().equals("a")){
+        if(storageService != null && triggerElement != null && triggerElement.tagName().equals("a")){
             String href =  triggerElement.attr("href");
             String normalizedHref = Utils.normalizeBaseUri(href);
             log.info("normalized href: {}", normalizedHref);
             //TODO: the whole map method should probably return a Future<ClickEvent>
-            sqliteService.getLabelByNormalizedHref(normalizedHref)
+            storageService.getLabelByNormalizedHref(normalizedHref)
                     .onSuccess(result::setResourceAnnotation);
         }
 

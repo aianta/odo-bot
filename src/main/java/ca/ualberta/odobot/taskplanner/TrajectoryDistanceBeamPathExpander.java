@@ -7,13 +7,13 @@ import org.neo4j.graphdb.traversal.BranchState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import ca.ualberta.odobot.storage.StorageConfig;
+import ca.ualberta.odobot.storage.impl.AbstractJdbcStorageService;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
 
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_CONNECTION_STRING;
 
 /**
  * https://neo4j.com/docs/java-reference/current/traversal-framework/traversal-framework-java-api/#traversal-java-api-pathexpander
@@ -44,7 +44,7 @@ public class TrajectoryDistanceBeamPathExpander implements PathExpander<JsonObje
         this.targetNodeId = targetNodeId;
 
         try{
-            this.conn = DriverManager.getConnection(SQLITE_CONNECTION_STRING);
+            this.conn = StorageConfig.current().openConnection();
 
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -101,29 +101,7 @@ public class TrajectoryDistanceBeamPathExpander implements PathExpander<JsonObje
     private Double estimateDistance(String sourceNodeId, String targetNodeId){
 
         try{
-            String sql = """
-                WITH
-                     src_avg_index AS (
-                         SELECT avg(event_index_in_trajectory) as value from event_node_index where node_id = ? and trajectory_id 
-                            IN (
-                                SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id 
-                                    IN (
-                                        SELECT trajectory_id from event_node_index where node_id = ?
-                                    )
-                            ) 
-                     ), 
-                     tgt_avg_index AS (
-                        SELECT avg(event_index_in_trajectory) as value from event_node_index where node_id = ? and trajectory_id 
-                        IN (
-                            SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id 
-                                IN (
-                                    SELECT trajectory_id from event_node_index where node_id = ?
-                                )
-                        ) 
-                     )
-                    
-                    SELECT ABS(src_avg_index.value - tgt_avg_index.value) as distance FROM src_avg_index, tgt_avg_index;
-                """;
+            String sql = AbstractJdbcStorageService.NAV_DISTANCE_SQL;
 
             var pstmt = conn.prepareStatement(sql);
             pstmt.setString(1,  sourceNodeId);

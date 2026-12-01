@@ -530,7 +530,7 @@ try {
                 $target = Join-Path $cfg $targetName
 
                 # `secretKey:` is the OpenAI key in both the openAI and
-                # sqliteVectorConfig blocks. `model:` is anchored after the
+                # vectorConfig blocks. `model:` is anchored after the
                 # indent so `embeddingModel:` is left alone.
                 $out = foreach ($line in (Get-Content -LiteralPath $example.FullName)) {
                     if ($line -match '^(\s*)secretKey:') {

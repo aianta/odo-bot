@@ -1,6 +1,6 @@
 package ca.ualberta.odobot.semanticflow.navmodel;
 
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import org.neo4j.graphdb.GraphDatabaseService;
 import org.neo4j.graphdb.Result;
 import org.neo4j.graphdb.Transaction;
@@ -17,11 +17,11 @@ public class PostLocationEffectMerger {
     private static final Logger log = LoggerFactory.getLogger(PostLocationEffectMerger.class);
 
     private final GraphDatabaseService db;
-    private final SqliteService sqliteService;
+    private final StorageService storageService;
 
-    public PostLocationEffectMerger(GraphDB graphDB, SqliteService sqliteService) {
+    public PostLocationEffectMerger(GraphDB graphDB, StorageService storageService) {
         this.db = graphDB.db;
-        this.sqliteService = sqliteService;
+        this.storageService = storageService;
     }
 
     public void doPass(){
@@ -96,7 +96,7 @@ public class PostLocationEffectMerger {
                         mergedEffectNode.setProperty("id", UUID.randomUUID().toString());
                         mergedEffectNode.setProperty("instances", instances.toArray(new String [0]));
 
-                        sqliteService.mergeEventNodeMappings(effectNodeIds, (String)mergedEffectNode.getProperty("id"));
+                        storageService.mergeEventNodeMappings(effectNodeIds, (String)mergedEffectNode.getProperty("id"));
 
                         //Stitch together the outgoing relationships
                         outgoingNodes.forEach(outNode->{

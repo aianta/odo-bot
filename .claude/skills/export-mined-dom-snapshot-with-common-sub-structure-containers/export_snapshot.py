@@ -9,6 +9,9 @@ Writes to <out-dir>:
 Every nodeId refers to an "id" in <id>-node-links.json. The script fails rather than writing
 files whose ids do not line up with the graph.
 
+The rows are read from OdoBot's store: db/odobot.db, or Postgres when storage.backend in config/main.yaml is postgres
+(needs psycopg: pip install "psycopg[binary]"). --db <file> always reads that SQLite file.
+
 Usage:
   python export_snapshot.py <snapshot-id> <out-dir> [--odobot <odo-bot root>] [--db <path>] [--clustering <id>]
 """
@@ -17,6 +20,7 @@ import glob
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -65,28 +69,92 @@ def classpath(odobot):
     return os.pathsep.join(entries)
 
 
+def storage_config(odobot):
+    """The storage block of config/main.yaml as {key: value} and {postgres: {key: value}}, read without a YAML library."""
+    path = odobot / "config/main.yaml"
+    config, section = {}, None
+    if not path.exists():
+        return config
+    in_storage = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.split("#", 1)[0].rstrip()
+        if not text.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            in_storage = text.strip() == "storage:"
+            continue
+        if not in_storage:
+            continue
+        m = re.match(r"^\s*([A-Za-z_]+):\s*(.*)$", text)
+        if not m:
+            continue
+        key, value = m.group(1), m.group(2).strip().strip("\"'")
+        if indent <= 2:
+            section = key if value == "" else None
+            if value != "":
+                config[key] = value
+            else:
+                config.setdefault(key, {})
+        elif section:
+            config[section][key] = value
+    return config
+
+
+class Store:
+    """Read-only queries against the odobot store, SQLite or Postgres, with sqlite3-style ? placeholders."""
+
+    def __init__(self, odobot, db_arg):
+        cfg = storage_config(odobot)
+        if db_arg is None and cfg.get("backend", "sqlite").lower() == "postgres":
+            try:
+                import psycopg
+            except ImportError:
+                sys.exit('storage.backend is postgres: install psycopg first (pip install "psycopg[binary]"), or pass --db <sqlite file>.')
+            pg = cfg.get("postgres", {})
+            host = os.environ.get("ODOBOT_PG_HOST") or pg.get("host", "localhost")
+            if host == "odobot-postgres":
+                host = "localhost"  # the container's name on odobot-net; from the host it is published on localhost
+            self.where = f"postgres://{host}:{pg.get('port', '5432')}/{pg.get('database')}"
+            self.con = psycopg.connect(host=host, port=int(pg.get("port", 5432)), dbname=pg.get("database"),
+                                       user=pg.get("user"), password=os.environ.get("ODOBOT_PG_PASSWORD") or pg.get("password"))
+            self.con.read_only = True
+            self.placeholder = "%s"
+        else:
+            db = pathlib.Path(db_arg).resolve() if db_arg else odobot / "db/odobot.db"
+            self.where = str(db)
+            self.con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+            self.placeholder = "?"
+
+    def all(self, sql, params=()):
+        return self.con.execute(sql.replace("?", self.placeholder), params).fetchall()
+
+    def one(self, sql, params=()):
+        rows = self.all(sql, params)
+        return rows[0] if rows else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("snapshot_id")
     ap.add_argument("out_dir")
     ap.add_argument("--odobot", default=None, help="odo-bot repo root (default: found from this file's location)")
-    ap.add_argument("--db", default=None, help="SQLite db (default: <odobot>/db/odobot.db)")
+    ap.add_argument("--db", default=None, help="SQLite db to read (default: the store in config/main.yaml, db/odobot.db or Postgres)")
     ap.add_argument("--clustering", default=None, help="clustering_id (default: the only/first one that mined the snapshot)")
     args = ap.parse_args()
 
     odobot = pathlib.Path(args.odobot).resolve() if args.odobot else HERE.parents[2]
-    db = pathlib.Path(args.db).resolve() if args.db else odobot / "db/odobot.db"
+    store = Store(odobot, args.db)
     out = pathlib.Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     sid = args.snapshot_id
 
-    con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
-    row = con.execute("SELECT snapshot FROM dom_snapshots WHERE id = ?", (sid,)).fetchone()
+    row = store.one("SELECT snapshot FROM dom_snapshots WHERE id = ?", (sid,))
     if row is None:
-        sys.exit(f"Snapshot {sid} is not in dom_snapshots.")
+        sys.exit(f"Snapshot {sid} is not in dom_snapshots of {store.where}.")
     html = row[0]
 
-    clusterings = [r[0] for r in con.execute(
+    clusterings = [r[0] for r in store.all(
         "SELECT DISTINCT clustering_id FROM common_substructure_containers WHERE snapshot_id = ?", (sid,))]
     if not clusterings:
         sys.exit(f"Snapshot {sid} has no common_substructure_containers rows (it was not mined).")
@@ -94,12 +162,12 @@ def main():
     if len(clusterings) > 1 and not args.clustering:
         print(f"warning: snapshot mined by {len(clusterings)} clusterings, using {clustering}; pass --clustering to choose")
 
-    containers = con.execute(
+    containers = store.all(
         "SELECT cluster_id, robust_xpath, html FROM common_substructure_containers "
-        "WHERE clustering_id = ? AND snapshot_id = ? ORDER BY CAST(cluster_id AS INTEGER)", (clustering, sid)).fetchall()
-    subs = con.execute(
+        "WHERE clustering_id = ? AND snapshot_id = ? ORDER BY CAST(cluster_id AS INTEGER)", (clustering, sid))
+    subs = store.all(
         "SELECT cluster_id, node_id, robust_xpath, original_xpath, html FROM common_substructures "
-        "WHERE clustering_id = ? AND snapshot_id = ? ORDER BY CAST(node_id AS INTEGER)", (clustering, sid)).fetchall()
+        "WHERE clustering_id = ? AND snapshot_id = ? ORDER BY CAST(node_id AS INTEGER)", (clustering, sid))
 
     # 1. Snapshot HTML, byte for byte as stored.
     html_path = out / f"{sid}.html"

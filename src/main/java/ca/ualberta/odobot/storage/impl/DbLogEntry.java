@@ -1,6 +1,6 @@
-package ca.ualberta.odobot.sqlite.impl;
+package ca.ualberta.odobot.storage.impl;
 
-import ca.ualberta.odobot.sqlite.LogParser;
+import ca.ualberta.odobot.storage.LogParser;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Row;
 

@@ -4,7 +4,7 @@ import ca.ualberta.odobot.common.TaskArtifacts;
 import ca.ualberta.odobot.guidance.instructions.Instruction;
 import ca.ualberta.odobot.semanticflow.navmodel.GraphDB;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.json.JsonObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +15,7 @@ public abstract class AbstractAgent implements IAgent{
 
     private static final Logger log = LoggerFactory.getLogger(AbstractAgent.class);
 
-    protected SqliteService sqlite;
+    protected StorageService storage;
     protected GraphDB graphDB;
     protected Neo4JUtils neo4J;
     protected JsonObject task;
@@ -59,15 +59,15 @@ public abstract class AbstractAgent implements IAgent{
 
     public static abstract class Builder<A extends AbstractAgent, B extends Builder<A, B>>{
 
-        SqliteService sqlite;
+        StorageService storage;
         GraphDB graphDB;
         Neo4JUtils neo4J;
         JsonObject task;
         String artifactDir;
         String evalId;
 
-        public B sqlite(SqliteService sqlite) {
-            this.sqlite = sqlite;
+        public B storage(StorageService storage) {
+            this.storage = storage;
             return self();
         }
 
@@ -97,7 +97,7 @@ public abstract class AbstractAgent implements IAgent{
         }
 
         protected boolean validate(){
-            return !(graphDB == null || neo4J == null || task == null || sqlite == null || artifactDir == null || evalId == null);
+            return !(graphDB == null || neo4J == null || task == null || storage == null || artifactDir == null || evalId == null);
         }
 
         public A build(){
@@ -106,7 +106,7 @@ public abstract class AbstractAgent implements IAgent{
             }
 
             A agent = create();
-            agent.sqlite = sqlite;
+            agent.storage = storage;
             agent.graphDB = graphDB;
             agent.neo4J = neo4J;
             agent.task = task;

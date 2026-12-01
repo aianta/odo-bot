@@ -1,4 +1,4 @@
-package ca.ualberta.odobot.sqlite.impl;
+package ca.ualberta.odobot.storage.impl;
 
 import ca.ualberta.odobot.common.NormalizeURL;
 import ca.ualberta.odobot.common.Utils;
@@ -8,8 +8,9 @@ import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
 import ca.ualberta.odobot.snippet2xml.SemanticObject;
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
 import ca.ualberta.odobot.snippets.Snippet;
-import ca.ualberta.odobot.sqlite.LogParser;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.LogParser;
+import ca.ualberta.odobot.storage.StorageConfig;
+import ca.ualberta.odobot.storage.StorageService;
 import ca.ualberta.odobot.taskgenerator.canvas.CanvasTask;
 import io.vertx.core.*;
 import io.vertx.core.json.Json;
@@ -18,6 +19,7 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.jdbcclient.JDBCPool;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
+import io.vertx.sqlclient.SqlConnection;
 import io.vertx.sqlclient.Tuple;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,48 +30,149 @@ import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_CONNECTION_STRING;
 
 
-public class SqliteServiceImpl implements SqliteService {
+/**
+ * The odobot store over JDBC, shared by both backends: every query that is the same in SQLite and Postgres lives here,
+ * the few that differ are the abstract hooks {@link SqliteStorageService} and {@link PostgresStorageService} implement.
+ *
+ * <p>Both backends use a Vert.x {@link JDBCPool}, so rows are mapped the same way whichever database holds them.</p>
+ */
+public abstract class AbstractJdbcStorageService implements StorageService {
 
-    private static final Logger log = LoggerFactory.getLogger(SqliteServiceImpl.class);
-    private Vertx vertx;
-    JDBCPool pool;
+    private static final Logger log = LoggerFactory.getLogger(AbstractJdbcStorageService.class);
 
-    public SqliteServiceImpl(Vertx vertx){
+    /**
+     * The estimated distance, in events, between two nav model nodes: the difference of their average positions in the
+     * trajectories that saw both. Parameters: source, source, target, target, source, target. Also run by
+     * {@link ca.ualberta.odobot.taskplanner.TrajectoryDistanceBeamPathExpander} over a blocking connection.
+     */
+    public static final String NAV_DISTANCE_SQL = """
+                WITH
+                     src_avg_index AS (
+                         SELECT CAST(avg(event_index_in_trajectory) AS DOUBLE PRECISION) as value from event_node_index where node_id = ? and trajectory_id
+                            IN (
+                                SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id
+                                    IN (
+                                        SELECT trajectory_id from event_node_index where node_id = ?
+                                    )
+                            )
+                     ),
+                     tgt_avg_index AS (
+                        SELECT CAST(avg(event_index_in_trajectory) AS DOUBLE PRECISION) as value from event_node_index where node_id = ? and trajectory_id
+                        IN (
+                            SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id
+                                IN (
+                                    SELECT trajectory_id from event_node_index where node_id = ?
+                                )
+                        )
+                     )
+
+                    SELECT ABS(src_avg_index.value - tgt_avg_index.value) as distance FROM src_avg_index, tgt_avg_index
+                """;
+
+    protected final Vertx vertx;
+    protected final StorageConfig config;
+    protected final JDBCPool pool;
+
+    /**
+     * Completes once every table exists.
+     */
+    protected final Future<Void> schemaReady;
+
+    protected AbstractJdbcStorageService(Vertx vertx, StorageConfig config){
         this.vertx = vertx;
-        JsonObject config = new JsonObject()
-                .put("url", SQLITE_CONNECTION_STRING)
-                .put("max_pool_size", 16);
+        this.config = config;
+        this.pool = JDBCPool.pool(vertx, config.jdbcPoolConfig());
+        log.info("Storage service on {}", config.describe());
 
-        pool = JDBCPool.pool(vertx, config);
-
-        createLogTable();
-        createTrainingDatasetTable();
-        createTrainingMaterialsTable();
-        createStateSampleTable();
-        createSnippetTable();
-        createDynamicXPathTable();
-        createDynamicXpathProgressTable();
-        createSemanticObjectTable();
-        createSemanticSchemaTable();
-        createDataEntriesTable();
-        createDataEntryAnnotationTable();
-        createTaskParameterTable();
-        createTaskTable();
-        createDOMSnapshotTable();
-        createCommonSubstructureContainerTable();
-        createCommonSubstructureTable();
-        createClusteringsTable();
-        createHTMLAttributeTable();
-        createNormalizedLinksTable();
-        createEventNodeIndexTable();
-        createSyntheticTaskTable();
-        createTrajectoryEventDescriptionTable();
-        createTrajectoryAPICallTable();
+        schemaReady = initSchema(List.of(
+                createLogTable(),
+                createTrainingDatasetTable(),
+                createTrainingMaterialsTable(),
+                createStateSampleTable(),
+                createSnippetTable(),
+                createDynamicXPathTable(),
+                createDynamicXpathProgressTable(),
+                createSemanticObjectTable(),
+                createSemanticSchemaTable(),
+                createDataEntriesTable(),
+                createDataEntryAnnotationTable(),
+                createTaskParameterTable(),
+                createTaskTable(),
+                createDOMSnapshotTable(),
+                createCommonSubstructureContainerTable(),
+                commonSubstructuresDdl(),
+                createClusteringsTable(),
+                createHTMLAttributeTable(),
+                createNormalizedLinksTable(),
+                createEventNodeIndexTable(),
+                createSyntheticTaskTable(),
+                createTrajectoryEventDescriptionTable(),
+                createTrajectoryAPICallTable()
+        ));
     }
 
+    /**
+     * @return completes once every table exists, or fails if they could not be created.
+     */
+    public Future<Void> schemaReady(){
+        return schemaReady;
+    }
+
+    /**
+     * Close the connection pool.
+     */
+    public Future<Void> close(){
+        return pool.close();
+    }
+
+    // ---------------------------------------------------------------- what differs between backends
+
+    /**
+     * @return the DDL of {@code common_substructures}, whose {@code dxpath_prefix} and {@code dxpath_dynamic_tag} are
+     * computed from {@code original_xpath}: everything before its last step, and that step's tag.
+     */
+    protected abstract String commonSubstructuresDdl();
+
+    /**
+     * @return the upsert of {@code data_entries}: insert the row, or append the entered value to the JSON array in
+     * {@code entered_data} unless that text already holds it. Parameters: xpath, input_element, html_context,
+     * entered_data (a JSON array), radio_group, the value to append, the value to look for.
+     */
+    protected abstract String upsertDataEntrySql();
+
+    /**
+     * @return true if the error is a violated UNIQUE constraint.
+     */
+    protected abstract boolean isUniqueViolation(Throwable err);
+
+    /**
+     * @return true if the error is a violated PRIMARY KEY.
+     */
+    protected abstract boolean isPrimaryKeyViolation(Throwable err);
+
+    /**
+     * @return true if the statement failed only because the database was busy, and is worth retrying.
+     */
+    protected abstract boolean isBusy(Throwable err);
+
+    /**
+     * Run before the DDL, in its transaction, e.g. to keep several services from creating the schema at once.
+     */
+    protected Future<Void> lockSchema(SqlConnection connection){
+        return Future.succeededFuture();
+    }
+
+    private Future<Void> initSchema(List<String> ddl){
+        return pool.withTransaction(connection->{
+            Future<Void> chain = lockSchema(connection);
+            for(String statement: ddl){
+                chain = chain.compose(v->connection.query(statement).execute().mapEmpty());
+            }
+            return chain;
+        }).onFailure(err->log.error("Could not create the tables of {}: {}", config.describe(), err.getMessage(), err));
+    }
 
     public Future<JsonArray> loadDynamicXpaths(String website){
         Promise<JsonArray> promise = Promise.promise();
@@ -228,7 +331,7 @@ public class SqliteServiceImpl implements SqliteService {
             select * from
             (
             Select t1.trajectory_id, t1.event_index, t1.path, t1.method, t1.source_index, t1.operation_name, t1.request, t1.response, description from trajectory_api_calls t1
-            right join trajectory_event_descriptions t2 on t1.trajectory_id = t2.trajectory_id and t1.event_index = t2.event_index )
+            right join trajectory_event_descriptions t2 on t1.trajectory_id = t2.trajectory_id and t1.event_index = t2.event_index ) AS calls
             where trajectory_id = ?;
         """).execute(Tuple.of(trajectoryId))
                 .onFailure(err->{
@@ -269,9 +372,9 @@ public class SqliteServiceImpl implements SqliteService {
 
     public Future<List<JsonObject>> getAllDataEntryAnnotations(){
         Promise<List<JsonObject>> promise = Promise.promise();
-        //TODO: Group by label is sneaky here and not implied by the method name
+        //xpath is the primary key, so the rows are already unique by (label, xpath).
         pool.preparedQuery("""
-            SELECT * FROM data_entry_annotations group by label, xpath;
+            SELECT * FROM data_entry_annotations;
         """).execute()
                 .onSuccess(rows->{
                     List<JsonObject> results = new ArrayList<>();
@@ -626,7 +729,7 @@ public class SqliteServiceImpl implements SqliteService {
                     }
                 });
 
-                promise.fail("Failed to find the following documents in sqlite: " + missingDocuments);
+                promise.fail("Failed to find the following documents in storage: " + missingDocuments);
             }
 
             promise.complete(result);
@@ -1238,7 +1341,7 @@ public class SqliteServiceImpl implements SqliteService {
 
     public Future<Set<JsonObject>> getUniqueCommonSubstructureContainers(){
         var sql = """
-                select html, original_xpath, dxpath_prefix, dxpath_dynamic_tag from common_substructures group by dxpath_prefix, dxpath_dynamic_tag, html
+                select html, MIN(original_xpath) AS original_xpath, dxpath_prefix, dxpath_dynamic_tag from common_substructures group by dxpath_prefix, dxpath_dynamic_tag, html
                 """;
 
         Promise<Set<JsonObject>> promise = Promise.promise();
@@ -1264,7 +1367,7 @@ public class SqliteServiceImpl implements SqliteService {
     public Future<List<String>> getDistinctHrefValues(){
         Promise<List<String>> promise = Promise.promise();
         String sql = """
-                Select * from html_attributes where tag = "a" and attribute = "href" group by value;
+                SELECT DISTINCT value FROM html_attributes WHERE tag = 'a' AND attribute = 'href';
                 """;
 
         pool.preparedQuery(sql).execute()
@@ -1286,7 +1389,6 @@ public class SqliteServiceImpl implements SqliteService {
                 INSERT INTO normalized_links (
                     normalized_href, label) VALUES (?, ?)
                     ON CONFLICT (normalized_href) DO UPDATE SET label = ?;
-                    ;
                 """;
 
         Tuple params = Tuple.of(normalizedHref, label, label);
@@ -1322,17 +1424,14 @@ public class SqliteServiceImpl implements SqliteService {
          * Basically inserting a new record if we've never seen info for this xpath before, otherwise we just update
          * the entered data json array with the new entered data value.
          *
-         * Getting fancy with UPSERT Sqlite functionality.
+         * An UPSERT; how the entered value is appended differs by backend, see upsertDataEntrySql.
          * https://stackoverflow.com/questions/418898/upsert-not-insert-or-replace
          *
          * Getting fancy with SQLite Json support
          * https://stackoverflow.com/questions/49451777/sqlite-append-a-new-element-to-an-existing-array
          *
          */
-        String sql = """
-                INSERT INTO data_entries(xpath, input_element, html_context, entered_data, radio_group) VALUES (?,?,?,?,?)
-                ON CONFLICT(xpath) DO UPDATE SET entered_data = json_insert(entered_data, '$[#]', ?) WHERE NOT INSTR(entered_data, ?);
-                """;
+        String sql = upsertDataEntrySql();
 
         log.info("Saving data entry info: \n{}", info.encodePrettily());
 
@@ -1412,29 +1511,7 @@ public class SqliteServiceImpl implements SqliteService {
     public Future<Double> getEstimatedNavModelDistance(String srcNodeId, String tgtNodeId){
         log.info("Estimating distance between {} and  {} based on observed trajectories",  srcNodeId, tgtNodeId);
         Promise<Double> promise = Promise.promise();
-        String sql = """
-                WITH
-                     src_avg_index AS (
-                         SELECT avg(event_index_in_trajectory) as value from event_node_index where node_id = ? and trajectory_id 
-                            IN (
-                                SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id 
-                                    IN (
-                                        SELECT trajectory_id from event_node_index where node_id = ?
-                                    )
-                            ) 
-                     ), 
-                     tgt_avg_index AS (
-                        SELECT avg(event_index_in_trajectory) as value from event_node_index where node_id = ? and trajectory_id 
-                        IN (
-                            SELECT trajectory_id from event_node_index where node_id = ? and trajectory_id 
-                                IN (
-                                    SELECT trajectory_id from event_node_index where node_id = ?
-                                )
-                        ) 
-                     )
-                    
-                    SELECT ABS(src_avg_index.value - tgt_avg_index.value) as distance FROM src_avg_index, tgt_avg_index;
-                """;
+        String sql = NAV_DISTANCE_SQL;
 
         Tuple params = Tuple.of(srcNodeId, srcNodeId, tgtNodeId, tgtNodeId, srcNodeId, tgtNodeId);
 
@@ -1666,19 +1743,19 @@ public class SqliteServiceImpl implements SqliteService {
         return executeParameterizedQuery(sql, params);
     }
 
-    private Future<Void> createEventNodeIndexTable(){
-        return createTable("""
+    private String createEventNodeIndexTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS event_node_index (
                     event_id text primary key,
                     node_id text not null,
                     event_index_in_trajectory integer not null,
-                    trajectory_id not null
+                    trajectory_id text not null
                     );
                 """);
     }
 
-    private Future<Void> createHTMLAttributeTable(){
-        return createTable("""
+    private String createHTMLAttributeTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS html_attributes (
                     tag text,
                     attribute text,
@@ -1687,8 +1764,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createClusteringsTable(){
-        return createTable( """
+    private String createClusteringsTable(){
+        return ( """
                 CREATE TABLE IF NOT EXISTS clusterings (
                     clustering_id text primary key,
                     minhash_threshold real, 
@@ -1699,87 +1776,8 @@ public class SqliteServiceImpl implements SqliteService {
         """);
     }
 
-    private Future<Void> createCommonSubstructureTable(){
-
-        /**
-         * Common substructure table that automatically computes dxpath prefixes and dynamic tags.
-         *
-         *
-         * See: https://stackoverflow.com/questions/21388820/how-to-get-the-last-index-of-a-substring-in-sqlite
-         *
-         * For logic details as well as my own notes in:
-         * thoughts 2026/March 18 - Annotation System based on common-substructures
-         */
-
-        return createTable("""
-                CREATE TABLE IF NOT EXISTS common_substructures(
-                    clustering_id text,
-                    snapshot_id text,
-                    cluster_id text,
-                    node_id text,
-                    robust_xpath text,
-                    html text,
-                    original_xpath text,
-                    dxpath_dynamic_tag TEXT GENERATED ALWAYS AS (
-                        substr(
-                    
-                        replace(
-                            original_xpath, rtrim(
-                                original_xpath, replace(
-                                    original_xpath, '/',''
-                                    )
-                                ),
-                                ''
-                                )
-                            , 1, 
-                            
-                            case 
-                            when instr(		replace(
-                            original_xpath, rtrim(
-                                original_xpath, replace(
-                                    original_xpath, '/',''
-                                    )
-                                ),
-                                ''
-                                )
-                            , '[') = 0 then length(
-                                    replace(
-                            original_xpath, rtrim(
-                                original_xpath, replace(
-                                    original_xpath, '/',''
-                                    )
-                                ),
-                                ''
-                                )
-                            ) else instr(		replace(
-                            original_xpath, rtrim(
-                                original_xpath, replace(
-                                    original_xpath, '/',''
-                                    )
-                                ),
-                                ''
-                                )
-                            , '[')-1
-                            END
-                        
-                        )) VIRTUAL,
-                	dxpath_prefix TEXT GENERATED ALWAYS AS (
-                		substr(
-                			rtrim(
-                				original_xpath, replace(original_xpath, '/','')
-                			), 1, length(
-                				rtrim(
-                					original_xpath, replace(original_xpath, '/','')
-                				)
-                			) - 1) 
-                	) VIRTUAL,
-                    primary key(clustering_id, snapshot_id, node_id)
-                )
-                """);
-    }
-
-    private Future<Void> createCommonSubstructureContainerTable(){
-        return createTable("""
+    private String createCommonSubstructureContainerTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS common_substructure_containers(
                     clustering_id text,
                     snapshot_id text,
@@ -1791,8 +1789,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createDataEntryAnnotationTable(){
-        return createTable("""
+    private String createDataEntryAnnotationTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS data_entry_annotations(
                     xpath text PRIMARY KEY,
                     label text NOT NULL,
@@ -1802,8 +1800,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createTaskParameterTable(){
-        return createTable("""
+    private String createTaskParameterTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS task_parameters (
                     name text not null,
                     type text not null,
@@ -1815,8 +1813,8 @@ public class SqliteServiceImpl implements SqliteService {
         );
     }
 
-    private Future<Void> createTaskTable(){
-        return createTable("""
+    private String createTaskTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     id text PRIMARY KEY,
                     parameterized_text text not null,
@@ -1829,8 +1827,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createDataEntriesTable(){
-        return createTable("""
+    private String createDataEntriesTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS data_entries(
                     xpath text PRIMARY KEY,
                     input_element text NOT NULL,
@@ -1841,8 +1839,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createTrainingDatasetTable(){
-        return createTable("""
+    private String createTrainingDatasetTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS training_dataset (
                 id text PRIMARY KEY,
                 source text,
@@ -1859,8 +1857,8 @@ public class SqliteServiceImpl implements SqliteService {
 
     }
 
-    private Future<Void> createStateSampleTable(){
-        return createTable("""
+    private String createStateSampleTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS state_samples (
                 id text PRIMARY KEY,
                 base_uri text NOT NULL,
@@ -1877,8 +1875,8 @@ public class SqliteServiceImpl implements SqliteService {
         """);
     }
 
-    private Future<Void> createTrainingMaterialsTable(){
-        return createTable("""
+    private String createTrainingMaterialsTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS training_materials(
                 hashed_dom_tree text NOT NULL,
                 dom_tree text NOT NULL,
@@ -1887,14 +1885,14 @@ public class SqliteServiceImpl implements SqliteService {
                 exemplar_id text PRIMARY KEY,
                 source text NOT NULL,
                 labels text NOT NULL,
-                dataset_name NOT NULL,
+                dataset_name text NOT NULL,
                 extras text NOT NULL
             )
         """);
     }
 
-    private Future<Void> createLogTable(){
-        return createTable("""
+    private String createLogTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS logs (
                 key_value text PRIMARY KEY,
                 timestamp text NOT NULL,
@@ -1909,8 +1907,8 @@ public class SqliteServiceImpl implements SqliteService {
         """);
     }
 
-    private Future<Void> createDOMSnapshotTable(){
-        return createTable("""
+    private String createDOMSnapshotTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS dom_snapshots (
                     id text not null primary key,
                     snapshot text not null, 
@@ -1921,8 +1919,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createDynamicXPathTable(){
-        return createTable("""
+    private String createDynamicXPathTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS dynamic_xpaths(
                 id text not null,
                 prefix text not null,
@@ -1930,25 +1928,25 @@ public class SqliteServiceImpl implements SqliteService {
                 suffix text,
                 suffix_pattern text, 
                 source_node_id text not null,
-                website not null,
+                website text not null,
                 primary key (prefix, tag, website)
             )
         """);
     }
 
-    private Future<Void> createSemanticSchemaTable(){
-        return createTable("""
+    private String createSemanticSchemaTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS semantic_schemas(
                     id text not null primary key, 
                     name text not null,
                     schema text not null,
-                    dynamic_xpath_id not null
+                    dynamic_xpath_id text not null
                 )
                 """);
     }
 
-    private Future<Void> createSemanticObjectTable(){
-        return createTable("""
+    private String createSemanticObjectTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS semantic_objects(
                     id text not null primary key,
                     schema_id text not null,
@@ -1958,8 +1956,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createSnippetTable(){
-        return createTable("""
+    private String createSnippetTable(){
+        return ("""
             CREATE TABLE IF NOT EXISTS snippets(
                 id text primary key,
                 snippet text not null,
@@ -1972,8 +1970,8 @@ public class SqliteServiceImpl implements SqliteService {
         """);
     }
 
-    private Future<Void> createTrajectoryAPICallTable(){
-        return createTable("""
+    private String createTrajectoryAPICallTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS trajectory_api_calls(
                     trajectory_id text not null,
                     event_index numeric not null,
@@ -1989,8 +1987,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createTrajectoryEventDescriptionTable(){
-        return createTable("""
+    private String createTrajectoryEventDescriptionTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS trajectory_event_descriptions(
                     event_index numeric not null,
                     trajectory_id text not null,
@@ -2004,8 +2002,8 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createSyntheticTaskTable(){
-        return createTable("""
+    private String createSyntheticTaskTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS synthetic_tasks(
                     trajectory_id text not null,
                     task text not null,
@@ -2017,9 +2015,9 @@ public class SqliteServiceImpl implements SqliteService {
                 """);
     }
 
-    private Future<Void> createDynamicXpathProgressTable(){
+    private String createDynamicXpathProgressTable(){
         log.info("Creating progress table");
-        return createTable("""
+        return ("""
             CREATE TABLE IF NOT EXISTS dynamic_xpath_mining_progress(
                 task_id text not null, 
                 action_id text not null,
@@ -2028,28 +2026,12 @@ public class SqliteServiceImpl implements SqliteService {
             """);
     }
 
-    private Future<Void> createNormalizedLinksTable(){
-        return createTable("""
+    private String createNormalizedLinksTable(){
+        return ("""
                 CREATE TABLE IF NOT EXISTS normalized_links(
                     normalized_href text primary key,
                     label text);
                 """);
-    }
-
-    private Future<Void> createTable(String sql){
-
-        Promise<Void> promise = Promise.promise();
-
-        pool.preparedQuery(sql).execute(result->{
-            if(result.succeeded()){
-                promise.complete();
-            }else{
-                log.error(result.cause().getMessage(), result.cause());
-                promise.fail(result.cause());
-            }
-        });
-
-        return promise.future();
     }
 
     private Future<Void> executeQuery(String sql){
@@ -2063,7 +2045,7 @@ public class SqliteServiceImpl implements SqliteService {
     }
 
     /**
-     * Produces an error handler that ignores 'unique constraint failed' errors from sqlite.
+     * Produces an error handler that ignores violated UNIQUE constraints.
      * This means that the promise will return as complete even if such an error occurs and no error message will be
      * shown in the log.
      *
@@ -2072,7 +2054,7 @@ public class SqliteServiceImpl implements SqliteService {
      */
     private Handler<Throwable> ignoreUniqueConstraintViolationErrorHandler(Promise promise){
         return (err)->{
-            if(err.getMessage().contains("A UNIQUE constraint failed") || err.getMessage().contains("UNIQUE constraint failed")){
+            if(isUniqueViolation(err)){
                 promise.complete();
             }else{
                 log.error(err.getMessage(), err);
@@ -2083,7 +2065,7 @@ public class SqliteServiceImpl implements SqliteService {
 
     private Handler<Throwable> ignorePrimaryKeyConstraintViolationError(Promise promise){
         return (err)->{
-            if(err.getMessage().contains("A PRIMARY KEY constraint failed")){
+            if(isPrimaryKeyViolation(err)){
                 promise.complete();
             }else{
                 log.error(err.getMessage(), err);
@@ -2093,7 +2075,7 @@ public class SqliteServiceImpl implements SqliteService {
     }
 
     /**
-     * Produces an error handler that mutes 'primary key constraint failed' errors from sqlite.
+     * Produces an error handler that mutes violated PRIMARY KEYs.
      * This means that the promise will still fail if the 'primary key constraint failed' error occurs, but the log message will be
      * suppressed.
      *
@@ -2102,7 +2084,7 @@ public class SqliteServiceImpl implements SqliteService {
      */
     private Handler<Throwable> mutePrivateKeyViolationError(Promise promise){
         return (err)->{
-            if(!err.getMessage().contains("A PRIMARY KEY constraint failed")){
+            if(!isPrimaryKeyViolation(err)){
                 log.error(err.getMessage(), err);
             }
             promise.fail(err.getCause());
@@ -2120,19 +2102,19 @@ public class SqliteServiceImpl implements SqliteService {
 
     private Handler<Throwable> genericErrorHandlerWithBusyRetry(Promise promise, String sql, Tuple parameters){
         return (err)->{
-            if(err.getMessage().contains("SQLITE_BUSY")){
+            if(isBusy(err)){
 
                 int variation = 3000 + ThreadLocalRandom.current().nextInt(1, 2001);
-                log.warn("SQLITE_BUSY, retrying after {}ms", variation);
+                log.warn("Database busy, retrying after {}ms", variation);
                 vertx.setTimer(variation, timerId->{
-                    log.info("Retrying SQLite operation...");
+                    log.info("Retrying database operation...");
                     if(parameters != null){
                         executeParameterizedQuery(promise, sql, parameters, genericErrorHandlerWithBusyRetry(promise, sql, parameters));
                     }else{
                         executeQuery(promise, sql, genericErrorHandlerWithBusyRetry(promise, sql, null));
                     }
                 });
-            }if (err.getMessage().contains("SQLITE_CONSTRAINT_PRIMARYKEY")) {
+            }else if (isPrimaryKeyViolation(err)) {
                 promise.tryComplete();
             }else{
                 log.error(err.getMessage(), err);

@@ -2,6 +2,8 @@ package ca.ualberta.odobot.debugger;
 
 import ca.ualberta.odobot.common.ConfigurableVerticle;
 import ca.ualberta.odobot.trajectory.BuildInfo;
+import ca.ualberta.odobot.storage.StorageConfig;
+import ca.ualberta.odobot.trajectory.TrajectorySnapshots;
 import ca.ualberta.odobot.trajectory.TrajectoryStore;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.Future;
@@ -473,8 +475,9 @@ public class TrajectoryDebuggerVerticle extends ConfigurableVerticle {
     // ---------------------------------------------------------------- import
 
     /**
-     * Open OdoBot's experiment dataset to import from: a snapshot the trajectory store writes (never the live file),
-     * or, if the store isn't running, a copy of {@code db/trajectories.db}.
+     * Open OdoBot's experiment dataset to import from: a snapshot the trajectory store writes (never the live store),
+     * or, if the store isn't running in this process, a snapshot of the configured backend. Screenshots are read from
+     * {@code datasetDir}.
      */
     private void openDataset(RoutingContext rc) {
         String id = UUID.randomUUID().toString();
@@ -484,12 +487,9 @@ public class TrajectoryDebuggerVerticle extends ConfigurableVerticle {
         Future<Path> db = store != null && store.canWrite()
                 ? store.snapshot().map(Path::of)
                 : core.executeBlocking(() -> {
-                    Path source = dataset.resolve("trajectories.db");
-                    if (!Files.isRegularFile(source)) {
-                        throw new IllegalArgumentException("OdoBot has no trajectory dataset (" + source + ").");
-                    }
+                    //No store in this process: snapshot the configured backend (SQLite file or Postgres) directly.
                     Files.createDirectories(folder);
-                    return Files.copy(source, folder.resolve("trajectories.db"));
+                    return TrajectorySnapshots.write(StorageConfig.current(), folder.resolve("trajectories.db"), null);
                 }, false);
         db.compose(path -> core.executeBlocking(() -> {
             JsonObject listing = TimelineImporter.list(path);

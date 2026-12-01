@@ -17,8 +17,8 @@ import ca.ualberta.odobot.semanticflow.model.NetworkEvent;
 import ca.ualberta.odobot.semanticflow.model.Timeline;
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.VectorService;
 import ca.ualberta.odobot.taskplanner.TaskPlannerService;
 import ca.ualberta.odobot.taskplanner.TaskPlannerVerticle;
 import io.reactivex.rxjava3.core.Completable;
@@ -78,7 +78,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
         return "config/model-construction.yaml";
     }
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
     public static ElasticsearchService elasticsearchService;
     public static StateLabelingService stateLabelingService;
     public static LinkLabelingService linkLabelingService;
@@ -96,7 +96,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
     private CleanerService cleanerService;
     private RobulaPlus robulaPlus = new RobulaPlus();
 
-    private SqliteVectorService sqliteVectorService;
+    private VectorService vectorService;
 
     @Override
     public Completable onStart() {
@@ -110,16 +110,16 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                 .setUserAgent("OdoBot");
         webClient = WebClient.create(vertx.getDelegate(), webClientOptions);
 
-        //Init SQLiteVectorService
-        sqliteVectorService = SqliteVectorService.create(vertx.getDelegate(), _config.getJsonObject("sqliteVectorConfig"));
+        //Init the vector service
+        vectorService = VectorService.create(vertx.getDelegate(), _config.getJsonObject("vectorConfig"));
         new ServiceBinder(vertx.getDelegate())
-                .setAddress(SQLITE_VECTOR_SERVICE_ADDRESS)
-                .register(SqliteVectorService.class, sqliteVectorService)
+                .setAddress(VECTOR_SERVICE_ADDRESS)
+                .register(VectorService.class, vectorService)
         ;
 
 
         //Init SQLite Service Proxy
-        sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+        storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
 
         ServiceProxyBuilder taskPlanningServiceProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
                 .setAddress(TASK_PLANNER_SERVICE_ADDRESS);
@@ -212,7 +212,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                 .map("./execution_events/%s"::formatted)
                 .collect(Collectors.toList());
 
-        AnalyzeTopK analyzeTopK = new AnalyzeTopK(sqliteVectorService, Path.of("./topk-instance-trajectory-map.json"));
+        AnalyzeTopK analyzeTopK = new AnalyzeTopK(vectorService, Path.of("./topk-instance-trajectory-map.json"));
         analyzeTopK.analyzeTopK(inputFolders)
                 .onSuccess(histogram->{
                     int sum = 0;
@@ -245,12 +245,12 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
         Future.all(
                         symbolsToInclude.stream()
                                 .map(nodeType->{
-                                    return sqliteService.getModelNodeIdsBySymbol(nodeType).compose(
+                                    return storageService.getModelNodeIdsBySymbol(nodeType).compose(
                                             nodeIds->{
 
                                                 return Future.all(
                                                         nodeIds.stream()
-                                                                .map(nodeId->sqliteService.getEventDescriptionsForNodeId(nodeId)
+                                                                .map(nodeId->storageService.getEventDescriptionsForNodeId(nodeId)
                                                                         .compose(descriptions->taskPlannerService.generateNodeAnnotation(descriptions.stream().map(json->json.getString("description")).toList()))
                                                                         .compose(annotation->{
                                                                             log.info("Annotation for {} is: \n{}", nodeId, annotation);
@@ -293,8 +293,8 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
 
 
 
-        sqliteService.getSyntheticTasks()
-                        //Get all the synthetic tasks, we'll use these to populate the information about matched tasks. We need this because sqliteVectorService.topK only returns trajectory ids and distances.
+        storageService.getSyntheticTasks()
+                        //Get all the synthetic tasks, we'll use these to populate the information about matched tasks. We need this because vectorService.topK only returns trajectory ids and distances.
                         .compose(syntheticTasks->{
 
 
@@ -317,7 +317,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                                             log.info("Rewrote task:\n{}\nto:\n{}", queryTask.getJsonObject("odoBotNL").getString("task"), rewrittenTask);
                                             return Future.all(
                                                     Future.succeededFuture(queryTask.getJsonObject("odoBotNL").put("rewrittenTo", rewrittenTask)),
-                                                    sqliteVectorService.topK(k, rewrittenTask).compose(
+                                                    vectorService.topK(k, rewrittenTask).compose(
                                                             hits-> {
                                                                 List<JsonObject> matchedTasks = syntheticTasks.stream()
                                                                         .filter(task->hits.stream().map(json->json.getString("trajectoryId")).toList().contains(task.getString("id"))).toList();
@@ -329,7 +329,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
 
                                                                 return Future.all(
                                                                         matchedTasks.stream()
-                                                                                .map(matchedTask->sqliteService.getAPICallsForTrajectory(matchedTask.getString("id"))
+                                                                                .map(matchedTask->storageService.getAPICallsForTrajectory(matchedTask.getString("id"))
                                                                                         .compose(apiCalls->{
                                                                                             JsonObject resultEntry = new JsonObject();
                                                                                             resultEntry.mergeIn(matchedTask);
@@ -412,7 +412,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
 //
 //                    return Future.all(
 //                            matchedTasks.stream()
-//                                    .map(matchedTask->sqliteService.getAPICallsForTrajectory(matchedTask.getString("id"))
+//                                    .map(matchedTask->storageService.getAPICallsForTrajectory(matchedTask.getString("id"))
 //                                            .compose(apiCalls->{
 //                                                JsonObject resultEntry = new JsonObject();
 //                                                resultEntry.mergeIn(matchedTask);
@@ -435,8 +435,8 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
     private void embedTrajectories(RoutingContext rc){
 
         Future.all(
-                sqliteService.getTrajectoryIdsFromSyntheticTaskVectorsTable(),
-                sqliteService.getSyntheticTasks()
+                storageService.getTrajectoryIdsFromSyntheticTaskVectorsTable(),
+                storageService.getSyntheticTasks()
         ).onFailure(err->log.error(err.getMessage(), err))
                 .compose(state->{
                     Set<String> alreadyEmbeddedTrajectoryIds = state.resultAt(0);
@@ -446,13 +446,13 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                             tasks.stream()
                                     //Only embed trajectories that don't already have an entry in the synthetic task vectors table.
                                     .filter(task->!alreadyEmbeddedTrajectoryIds.contains(task.getString("id")))
-                                    .map(task->sqliteVectorService.embedSyntheticTask(task.getString("id"), task.getString("task"))
+                                    .map(task->vectorService.embedSyntheticTask(task.getString("id"), task.getString("task"))
                                     ).collect(Collectors.toList())
                     );
                 }).onSuccess(done->{
                     //After all embeddings have been computed and stored in the vector table, prepare the vectors for querying.
                     //This initalizes the vectors, performs quantization and loaded the quantized vectors into memory for fast retrieval.
-                    sqliteVectorService.readyVectorsForQuerying();
+                    vectorService.readyVectorsForQuerying();
                     rc.getDelegate().response().setStatusCode(200).end();
                 });
     }
@@ -461,17 +461,17 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
      * For a given index of trajectories (timelines) in elasticsearch, runs through all trajectories, describing each event within them, then using that information
      * to generate a synthetic task description for the trajectory.
      *
-     * All the generated event descriptions and synthetic tasks are stored in sqlite, tables 'trajectory_event_descriptions' and 'synthetic_tasks' respectively.
-     * Additionally, the API calls encountered in each trajectory are also saved in sqlite, in the 'trajectory_api_calls' table.
+     * All the generated event descriptions and synthetic tasks are stored in the storage service, tables 'trajectory_event_descriptions' and 'synthetic_tasks' respectively.
+     * Additionally, the API calls encountered in each trajectory are also saved in the storage service, in the 'trajectory_api_calls' table.
      *
-     * Finally, this method supports resuming its work in case it gets interrupted. It does this by querying the aforementioned sqlite tables to determine which trajectories and events have already been processed.
+     * Finally, this method supports resuming its work in case it gets interrupted. It does this by querying the aforementioned tables to determine which trajectories and events have already been processed.
      */
     private void describeTrajectory(RoutingContext rc){
         List<Timeline> timelines = rc.get("timelines");
 
         Future.all(
-                sqliteService.getSyntheticTaskTrajectoryIds(rc.get("index")),
-                sqliteService.getEventDescriptionsTrajectoryIds(rc.get("index"))
+                storageService.getSyntheticTaskTrajectoryIds(rc.get("index")),
+                storageService.getEventDescriptionsTrajectoryIds(rc.get("index"))
         ).compose(trajectoryInfo->{
                     Set<String> completedTrajectories = trajectoryInfo.resultAt(0);
                     Set<String> partiallyAndFullyCompletedTrajectories = trajectoryInfo.resultAt(1);
@@ -488,7 +488,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                     partiallyAndFullyCompletedTrajectories = partiallyAndFullyCompletedTrajectories.stream().filter(trajectoryId->filteredTimelineIds.contains(trajectoryId)).collect(Collectors.toSet());
 
                     return Future.all(
-                            sqliteService.getEventDescriptionsForTrajectories(partiallyAndFullyCompletedTrajectories),
+                            storageService.getEventDescriptionsForTrajectories(partiallyAndFullyCompletedTrajectories),
                             Future.succeededFuture(filteredTimelines)
                     );
 
@@ -536,7 +536,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
 
 
                 task.setEventDescriptionConsumer((eventDescription)->{
-                    sqliteService.saveTrajectoryEventDescription(
+                    storageService.saveTrajectoryEventDescription(
                             eventDescription.eventIndex(),
                             task.getTrajectory().getId().toString(),
                             rc.get("index"),
@@ -547,7 +547,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                     );
 
                     if(eventDescription.getEntity() instanceof NetworkEvent networkEvent){
-                        sqliteService.saveTrajectoryAPICall(
+                        storageService.saveTrajectoryAPICall(
                                 task.getTrajectory().getId().toString(),
                                 eventDescription.eventIndex(),
                                 networkEvent.getMethod(),
@@ -564,7 +564,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                         .onFailure(err->log.error(err.getMessage(), err))
                         .onSuccess(result->{
 
-                            sqliteService.saveSyntheticTask(
+                            storageService.saveSyntheticTask(
                                     task.getTrajectory().getId().toString(),
                                     task.getSyntheticTaskDescription(),
                                     task.getTaskCreationTime().toString(),
@@ -672,7 +672,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                         //.compose(done->cleanerService.cleanHTML(domSnapshotData.getString("outerHTML")))
 
                         .compose(html ->{
-                            return sqliteService.saveDOMSnapshot(
+                            return storageService.saveDOMSnapshot(
                                     event.getString("mongo_id"),
                                     html,
                                     baseURI,
@@ -681,7 +681,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                             );
 
                         })
-                        .onSuccess(done->log.info("Saved {} to Sqlite", event.getString("mongo_id")))
+                        .onSuccess(done->log.info("Saved {} to storage", event.getString("mongo_id")))
                         .onFailure(err->log.error("Error saving DOMSnapshot to SQLite. " + err.getMessage(), err ));;
             }
         });
@@ -694,7 +694,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                 });
     }
 
-    //Save all the HTML attributes from an HTML document to sqlite
+    //Save all the HTML attributes from an HTML document to storage
     private Future<Void> catalogHTMLAttributes(String html){
         Document document = Jsoup.parse(html);
         List<Future<Void>> attributeFutures = new ArrayList<>();
@@ -719,20 +719,20 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
         document.traverse(attributeHarvester);
 
 
-        return sqliteService.saveHTMLAttributes(attributeHarvester.attributeData);
+        return storageService.saveHTMLAttributes(attributeHarvester.attributeData);
     }
 
 
     private void getClusterSnapshots(RoutingContext rc){
-        log.info("Fetching relevant snapshots from sqlite...");
+        log.info("Fetching relevant snapshots from storage...");
         Map<String, Set<String>> clusterMap = rc.get("clusterMap");
 
         try{
             List<JsonObject> results = new ArrayList<>();
 
-            //Define a function that given a cluster Id and a set of document ids, retrieves the HTML for those documents from sqlite and produces a label for the cluster.
+            //Define a function that given a cluster Id and a set of document ids, retrieves the HTML for those documents from storage and produces a label for the cluster.
             BiFunction<String, Set<String>, Future<JsonObject>> func = (clusterId, documentIds)->{
-                return sqliteService.getDomSnapshots(documentIds)
+                return storageService.getDomSnapshots(documentIds)
                         .compose(snapshots->stateLabelingService.generateStateLabeling(clusterId, snapshots))
                         .onFailure(err->log.error(err.getMessage(), err));
             };
@@ -781,7 +781,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
      */
     private void detectDxpaths(RoutingContext rc){
 
-        sqliteService.getUniqueCommonSubstructureContainers()
+        storageService.getUniqueCommonSubstructureContainers()
                 .compose(substructures->{
 
                     JsonObject matches = new JsonObject();
@@ -1091,7 +1091,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
 
     private void processHrefs(RoutingContext rc){
 
-        sqliteService.getDistinctHrefValues()
+        storageService.getDistinctHrefValues()
                 .onSuccess(hrefs->{
 
                     Set<String> seenNormalizedHrefs = new HashSet<>();
@@ -1110,7 +1110,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                                         return linkLabelingService.labelLink(href, normalizedHref)
                                                 .compose(result->{
                                                     if(result.containsKey("type")){
-                                                        return sqliteService.saveNormalizedLink(result.getString("normalizedHref"), result.getString("type"));
+                                                        return storageService.saveNormalizedLink(result.getString("normalizedHref"), result.getString("type"));
                                                     }else{
                                                         return Future.succeededFuture();
                                                     }
@@ -1211,7 +1211,7 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
             if(itemOptional.isPresent()){
                 JsonObject clusterItem = itemOptional.get().getValue().get(0);
                 String documentId = clusterItem.getString("id").split("_")[0];
-                sqliteService.getDomSnapshots(Set.of(documentId))
+                storageService.getDomSnapshots(Set.of(documentId))
                         .compose(docs->Future.succeededFuture(docs.get(0)))
                         .onSuccess(domSnapshot->{
 
@@ -1347,14 +1347,14 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
         if(!rc.queryParam("clusteringId").isEmpty()){
             //If the clustering id is prespecified, we don't need to save the clustering info to the database as it will already exist.
             todo = List.of(
-                    sqliteService.getMinedSnapshotIds(clusteringId),
+                    storageService.getMinedSnapshotIds(clusteringId),
                     elasticsearchService.fetchAll(sourceIndex)
             );
         }else{
             todo = List.of(
-                    sqliteService.getMinedSnapshotIds(clusteringId), //Get any existing progress towards mining common sub-structures for this clustering. Facilitates resuming interrupted mining.
+                    storageService.getMinedSnapshotIds(clusteringId), //Get any existing progress towards mining common sub-structures for this clustering. Facilitates resuming interrupted mining.
                     elasticsearchService.fetchAll(sourceIndex), //Fetch the trajectory events containing DOMSnapshots for mining.
-                    sqliteService.saveClusteringInfo(clusteringId, threshold, numPerm, eps, minSamples) //Save the parameters used for this clustering.
+                    storageService.saveClusteringInfo(clusteringId, threshold, numPerm, eps, minSamples) //Save the parameters used for this clustering.
             );
         }
 
@@ -1465,10 +1465,10 @@ public class ModelConstructionVerticle extends HttpServiceVerticle {
                             .map(candidate->{
 
                                 List<Future<Void>> persistenceFutures = new ArrayList<>();
-                                persistenceFutures.add(sqliteService.saveCommonSubstructureContainer(clusteringId, candidate));
+                                persistenceFutures.add(storageService.saveCommonSubstructureContainer(clusteringId, candidate));
                                 persistenceFutures.addAll(candidate.getJsonArray("items").stream()
                                         .map(o->(JsonObject)o)
-                                        .map(substructure->sqliteService.saveCommonSubstructure(clusteringId, substructure))
+                                        .map(substructure->storageService.saveCommonSubstructure(clusteringId, substructure))
                                         .toList());
 
                                 return Future.all(persistenceFutures);

@@ -119,7 +119,7 @@ public class QueryDom extends DynamicXPathInstruction implements MultiStepInstru
         }else{
             String schemaId = ctx.neo4J().getSchemaId(executionRequest.getString("parameterId"));
 
-            ctx.sqlite().getSemanticSchemaById(schemaId)
+            ctx.storage().getSemanticSchemaById(schemaId)
                     .compose(schema -> {
                         return Future.join(
                                 queryResults.stream()

@@ -1,7 +1,7 @@
 package ca.ualberta.odobot.mind2web;
 
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;

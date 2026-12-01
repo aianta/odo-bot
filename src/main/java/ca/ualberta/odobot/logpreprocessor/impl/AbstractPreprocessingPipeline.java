@@ -18,7 +18,7 @@ import ca.ualberta.odobot.semanticflow.model.Timeline;
 import ca.ualberta.odobot.semanticflow.model.TrainingMaterials;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.SemanticTrace;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.CompositeFuture;
 
 import io.vertx.core.Future;
@@ -57,7 +57,7 @@ public abstract class AbstractPreprocessingPipeline implements PreprocessingPipe
     protected ElasticsearchService elasticsearchService;
     protected DOMSequencingService domSequencingService;
 
-    protected SqliteService sqliteService;
+    protected StorageService storageService;
 
     protected Vertx vertx;
 
@@ -90,10 +90,10 @@ public abstract class AbstractPreprocessingPipeline implements PreprocessingPipe
         elasticsearchService = esProxyBuilder.build(ElasticsearchService.class);
 
         ServiceProxyBuilder dbProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
-                .setAddress(SQLITE_SERVICE_ADDRESS);
+                .setAddress(STORAGE_SERVICE_ADDRESS);
         dbProxyBuilder.setOptions(new DeliveryOptions().setSendTimeout(3600000)); //1hr timeout
 
-        sqliteService = dbProxyBuilder.build(SqliteService.class);
+        storageService = dbProxyBuilder.build(StorageService.class);
 
 
         client = WebClient.create(vertx);
@@ -334,7 +334,7 @@ public abstract class AbstractPreprocessingPipeline implements PreprocessingPipe
                 .onSuccess(flightSet->{
 
                     //Now let's go check to see how much progress has been made
-                    sqliteService.getHarvestProgress(rc.get("dataset"))
+                    storageService.getHarvestProgress(rc.get("dataset"))
                             .onSuccess(progress->{
 
                                 //Every index that appears in the progress set has already been harvested, so no need to include them again.
@@ -587,7 +587,7 @@ public abstract class AbstractPreprocessingPipeline implements PreprocessingPipe
             data.<List<StateSample>>list().forEach(materialsList->dataset.addAll(materialsList));
             log.info("{} state samples found!", dataset.size());
 
-            dataset.forEach(sample->sqliteService.saveStateSample(sample.toJson()));
+            dataset.forEach(sample->storageService.saveStateSample(sample.toJson()));
 
             rc.next();
         });
@@ -632,7 +632,7 @@ public abstract class AbstractPreprocessingPipeline implements PreprocessingPipe
             data.<List<TrainingMaterials>>list().forEach(materialsList->dataset.addAll(materialsList));
             log.info("{} training materials found!", dataset.size());
 
-            dataset.forEach(material->sqliteService.saveTrainingMaterial(material.toJson()));
+            dataset.forEach(material->storageService.saveTrainingMaterial(material.toJson()));
 
             //During chunked requests, there may already be training materials from previous timelines, if so, we want to add to them.
             List<TrainingMaterials> existingMaterials = rc.get("trainingMaterials");

@@ -1,6 +1,6 @@
 package ca.ualberta.odobot.common;
 
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.VectorService;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonArray;
@@ -21,13 +21,13 @@ import java.util.stream.Stream;
 
 public class AnalyzeTopK {
     private static final Logger log = LoggerFactory.getLogger(AnalyzeTopK.class);
-    SqliteVectorService vectorService;
+    VectorService vectorService;
 
     private JsonObject answerKey;
 
 
 
-    public AnalyzeTopK(SqliteVectorService vectorService, Path answerKeyPath) {
+    public AnalyzeTopK(VectorService vectorService, Path answerKeyPath) {
         this.vectorService = vectorService;
 
         try{

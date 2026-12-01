@@ -14,3 +14,20 @@ ModelConstruction: true
 Telemetry: true
 elasticsearchHost: "localhost"
 modelOverride: "gpt-5.6-luna"
+# Where OdoBot keeps its relational data: the odobot store, the synthetic-task vectors and the live trajectory store.
+# backend: sqlite (files, no setup) or postgres (one server for any number of OdoBots; no fallback to sqlite if it is down).
+# Staging, screenshots and trajectory snapshots stay under dataDir with either backend.
+storage:
+  backend: postgres
+  dataDir: "db"
+  sqlite:
+    odobotDb: "db/odobot.db"
+    trajectoriesDb: "db/trajectories.db"
+    vectorExtension: "libs/vector"
+  postgres:
+    host: "odobot-postgres"  # as OdoBot's containers on odobot-net reach it; ODOBOT_PG_HOST=localhost overrides it on the host
+    port: 5432
+    database: "odobot"
+    user: "postgres"
+    password: "odobot"       # ODOBOT_PG_PASSWORD wins if set
+    maxPoolSize: 16

@@ -7,8 +7,8 @@ import ca.ualberta.odobot.guidance.TokenUsageRecord;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.VectorService;
 import ca.ualberta.odobot.taskplanner.AIStrategy;
 import ca.ualberta.odobot.taskplanner.Strategy;
 import ca.ualberta.odobot.taskplanner.TaskPlannerService;
@@ -31,8 +31,8 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
     private Vertx vertx;
     private Neo4JUtils neo4j;
 
-    private SqliteService sqlite;
-    private SqliteVectorService vectorService;
+    private StorageService storage;
+    private VectorService vectorService;
 
     private JsonObject config;
 
@@ -45,14 +45,14 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
      */
     private final LlmCallScope scope;
 
-    public TaskPlannerServiceImpl(JsonObject config, Vertx vertx, SqliteService sqliteService, SqliteVectorService vectorService, Neo4JUtils neo4j, Strategy strategy){
-        this(config, vertx, sqliteService, vectorService, neo4j, strategy, null);
+    public TaskPlannerServiceImpl(JsonObject config, Vertx vertx, StorageService storageService, VectorService vectorService, Neo4JUtils neo4j, Strategy strategy){
+        this(config, vertx, storageService, vectorService, neo4j, strategy, null);
     }
 
-    private TaskPlannerServiceImpl(JsonObject config, Vertx vertx, SqliteService sqliteService, SqliteVectorService vectorService, Neo4JUtils neo4j, Strategy strategy, LlmCallScope scope){
+    private TaskPlannerServiceImpl(JsonObject config, Vertx vertx, StorageService storageService, VectorService vectorService, Neo4JUtils neo4j, Strategy strategy, LlmCallScope scope){
         this.vertx = vertx;
         this.config = config;
-        this.sqlite = sqliteService;
+        this.storage = storageService;
         this.neo4j = neo4j;
         this.vectorService = vectorService;
         this.strategyType = strategy;
@@ -71,7 +71,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
      * @return a copy of this service whose LLM calls use the settings of, and are counted toward, the given task.
      */
     public TaskPlannerServiceImpl withScope(LlmCallScope scope){
-        return new TaskPlannerServiceImpl(config, vertx, sqlite, vectorService, neo4j, strategyType, scope);
+        return new TaskPlannerServiceImpl(config, vertx, storage, vectorService, neo4j, strategyType, scope);
     }
 
     /**
@@ -143,7 +143,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
                 Future.succeededFuture(List.of()),
                 //Resolve target API calls for the task.
 
-                sqlite.getSyntheticTasks().compose(syntheticTasks->{
+                storage.getSyntheticTasks().compose(syntheticTasks->{
                     return Future.all(
                             Future.succeededFuture(syntheticTasks),
                             //Rewrite the given task omitting input values in order to improve accuracy of targeting. Need synthetic tasks for this to give the LLM examples of the style to rewrite in.
@@ -178,7 +178,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
 
                     return Future.all(
                             matchedTasks.stream()
-                                    .map(matchedTask->sqlite.getAPICallsForTrajectory(matchedTask.getString("id"))
+                                    .map(matchedTask->storage.getAPICallsForTrajectory(matchedTask.getString("id"))
                                             .compose(apiCalls->{
                                                 JsonObject resultEntry = new JsonObject();
                                                 resultEntry.mergeIn(matchedTask);
@@ -399,7 +399,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
 
     public Future<List<JsonObject>> getRelevantResourceParameters(String taskDescription){
         log.info("getRelevantResourceParameters");
-        return sqlite.getResourceParameterLabels()
+        return storage.getResourceParameterLabels()
                 .compose(labels->llm(()->this.strategy.getTaskResourceParameters(taskDescription, labels.stream().toList())))
                 //Resolve node ids for identified resource parameters.
                 .compose(mapping->{
@@ -421,8 +421,8 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
         //Execute in a separate thread.
 
 
-            //Fetch the schemas/objects from sqlite
-            return sqlite.getSemanticSchemas()
+            //Fetch the schemas/objects from storage
+            return storage.getSemanticSchemas()
                     .onFailure(err->log.error(err.getMessage(), err))
                     //Filter duplicates
                     .compose(schemas->{
@@ -453,7 +453,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
     @Override
     public Future<List<JsonObject>> getInputParameterMappings(String taskDescription) {
 
-            return sqlite.getAllDataEntryAnnotations()
+            return storage.getAllDataEntryAnnotations()
                     .onFailure(err->log.error(err.getMessage(), err))
                     .compose(dataEntryAnnotations->llm(()->this.strategy.getTaskInputParameterMappings(taskDescription, dataEntryAnnotations)))
                     .compose(chosenParameters->{
@@ -519,7 +519,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
                 .findFirst().get();
 
         //Use that xpath to retrieve all known info about that data entry, combine that with the task description and ask the LLM to spit out an appropriate value.
-        return sqlite.getAllDataEntryInfoForXpath(inputParameterXpath)
+        return storage.getAllDataEntryInfoForXpath(inputParameterXpath)
                 .compose(dataEntryInfo->{
                     return llm(()->this.strategy.resolveDataEntryValue(taskDescription,
                             dataEntryInfo.getString("inputElementHTML"),
@@ -544,7 +544,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
                 .findFirst().get();
 
         //Use that xpath to retrieve all known info about that data entry, combine that with the task description and ask the LLM to spit out an appropriate value.
-        return sqlite.getAllDataEntryInfoForXpath(inputParameterXpath)
+        return storage.getAllDataEntryInfoForXpath(inputParameterXpath)
                 .compose(dataEntryInfo->{
                     return llm(()->this.strategy.resolveRadioButtonAction(
                             state,
@@ -564,7 +564,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
                 .findFirst().get();
 
         //Use that xpath to retrieve all known info about that data entry, combine that with the task description and ask the LLM to spit out an appropriate value.
-        return sqlite.getAllDataEntryInfoForXpath(inputParameterXpath)
+        return storage.getAllDataEntryInfoForXpath(inputParameterXpath)
                 .compose(dataEntryInfo->{
                     return llm(()->this.strategy.resolveSelectAction(
                             state,
@@ -588,7 +588,7 @@ public class TaskPlannerServiceImpl implements TaskPlannerService {
                 .findFirst().get();
 
         //Use that xpath to retrieve all known info about that data entry, combine that with the task description and ask the LLM to spit out an appropriate value.
-        return sqlite.getAllDataEntryInfoForXpath(inputParameterXpath)
+        return storage.getAllDataEntryInfoForXpath(inputParameterXpath)
                 .compose(dataEntryInfo->{
                     return llm(()->this.strategy.resolveCheckboxAction(
                             state,

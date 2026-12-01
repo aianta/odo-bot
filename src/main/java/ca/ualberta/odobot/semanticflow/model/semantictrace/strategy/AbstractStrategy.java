@@ -1,15 +1,15 @@
 package ca.ualberta.odobot.semanticflow.model.semantictrace.strategy;
 
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 
 public abstract class AbstractStrategy {
 
 
-    protected SqliteService sqliteService;
+    protected StorageService storageService;
 
 
-    public AbstractStrategy(SqliteService sqliteService){
-        this.sqliteService = sqliteService;
+    public AbstractStrategy(StorageService storageService){
+        this.storageService = storageService;
     }
 
 }

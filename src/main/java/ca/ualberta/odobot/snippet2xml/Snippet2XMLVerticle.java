@@ -3,7 +3,7 @@ package ca.ualberta.odobot.snippet2xml;
 import ca.ualberta.odobot.common.HttpServiceVerticle;
 
 import ca.ualberta.odobot.snippets.Snippet;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpMethod;
@@ -34,7 +34,7 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
     }
 
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
 
     public static Snippet2XMLService snippet2XML;
 
@@ -42,7 +42,7 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
         super.onStart();
 
         //Init SQLite Service Proxy
-        sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+        storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
 
         //Init and expose Snippet2XML Service
         snippet2XML = Snippet2XMLService.create(vertx.getDelegate(), _config, Strategy.OPENAI);
@@ -52,7 +52,7 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
 
         api.route().method(HttpMethod.GET).path("/schemas").handler(rc->{
 
-            sqliteService.getUniqueDynamicXpathsFromSnippets()
+            storageService.getUniqueDynamicXpathsFromSnippets()
                     .compose(dxpaths->{
 
                         int samples = _config.getJsonObject("openAI").getJsonObject("makeSchema").getInteger("samples");
@@ -60,7 +60,7 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
                         // Go fetch 3*samples of each
                         return Future.all(
                         dxpaths.stream()
-                                        .map(dxpath->sqliteService.sampleSnippetsForDynamicXpath(samples*3, dxpath))
+                                        .map(dxpath->storageService.sampleSnippetsForDynamicXpath(samples*3, dxpath))
                                 .collect(Collectors.toList()));
                     })
                     .compose(compositeFuture -> {
@@ -91,14 +91,14 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
                         });
 
                         //Save all extracted schemas and objects.
-                        schemas.forEach(sqliteService::saveSemanticSchema);
-                        objects.forEach(sqliteService::saveSemanticObject);
+                        schemas.forEach(storageService::saveSemanticSchema);
+                        objects.forEach(storageService::saveSemanticObject);
 
 
                         return Future.all(
                                 Future.succeededFuture(schemas),
                                 Future.succeededFuture(objects),
-                                sqliteService.getSnippets()
+                                storageService.getSnippets()
                         );
                     }).compose(compositeFuture->{
 
@@ -154,7 +154,7 @@ public class Snippet2XMLVerticle extends HttpServiceVerticle {
                         List<SemanticObject> semanticObjects = compositeFuture.list().stream().filter(Objects::nonNull).map(o->(SemanticObject)o).collect(Collectors.toList());
                         log.info("Done generating {} XML objects, saving objects to database!", semanticObjects.size());
                         semanticObjects.stream().map(SemanticObject::toJson).map(JsonObject::encodePrettily).forEach(log::info);
-                        return Future.all(semanticObjects.stream().map(sqliteService::saveSemanticObject).collect(Collectors.toList()));
+                        return Future.all(semanticObjects.stream().map(storageService::saveSemanticObject).collect(Collectors.toList()));
                     })
                     .onSuccess(done->{
                         log.info("Done generating XML schemas and objects!");

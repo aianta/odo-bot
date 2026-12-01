@@ -1,7 +1,7 @@
 package ca.ualberta.odobot.semanticflow.navmodel;
 
 import ca.ualberta.odobot.semanticflow.navmodel.nodes.*;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import org.neo4j.graphdb.*;
 import org.neo4j.graphdb.traversal.TraversalDescription;
 import org.neo4j.graphdb.traversal.Traverser;
@@ -18,11 +18,11 @@ public class CollapsingTraversal {
 
     private final GraphDatabaseService db;
 
-    private final SqliteService sqliteService;
+    private final StorageService storageService;
 
-    public CollapsingTraversal(GraphDB graphDB, SqliteService sqliteService ) {
+    public CollapsingTraversal(GraphDB graphDB, StorageService storageService ) {
         this.db = graphDB.db;
-        this.sqliteService = sqliteService;
+        this.storageService = storageService;
     }
 
 
@@ -130,8 +130,8 @@ public class CollapsingTraversal {
             //Create the collapsed node
             Node replacement = collapsedNode.createNode(tx);
 
-            //Update the event-node index in sqlite with the new changes to the nav model structure.
-            sqliteService.mergeEventNodeMappings(nodeSetIds, (String)replacement.getProperty("id"));
+            //Update the event-node index in storage with the new changes to the nav model structure.
+            storageService.mergeEventNodeMappings(nodeSetIds, (String)replacement.getProperty("id"));
 
             collapsedNodeParameters.put(replacement, resourceParameters);
 

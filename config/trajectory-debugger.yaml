@@ -3,7 +3,8 @@ host: 0.0.0.0
 port: 8077
 # Where its workspace (timelines, entity rows, screenshots) and recording sessions are kept.
 dir: db/debugger
-# Where OdoBot's trajectory dataset (trajectories.db and screenshots/) is, for imports when the trajectory store isn't running.
+# Where OdoBot's trajectory screenshots/ are, for imports. The dataset itself is read through a snapshot of the storage
+# backend in main.yaml.
 datasetDir: db
 # How the person reaches the debugger and the recording browser's noVNC from their own browser; a request's viewerUrl wins.
 publicUrl: http://localhost:8077

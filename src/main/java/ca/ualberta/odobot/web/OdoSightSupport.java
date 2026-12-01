@@ -1,8 +1,8 @@
 package ca.ualberta.odobot.web;
 
 import ca.ualberta.odobot.elasticsearch.ElasticsearchService;
-import ca.ualberta.odobot.sqlite.LogParser;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.LogParser;
+import ca.ualberta.odobot.storage.StorageService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static ca.ualberta.odobot.logpreprocessor.Constants.ELASTICSEARCH_SERVICE_ADDRESS;
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_SERVICE_ADDRESS;
+import static ca.ualberta.odobot.logpreprocessor.Constants.STORAGE_SERVICE_ADDRESS;
 
 public class OdoSightSupport extends AbstractVerticle {
 
@@ -48,7 +48,7 @@ public class OdoSightSupport extends AbstractVerticle {
 
     private static final String DATABASE_LOG_NAME_SUFFIX = ".csv";
 
-    private SqliteService sqliteService;
+    private StorageService storageService;
 
     private ElasticsearchService elasticService;
     HttpServer server;
@@ -66,7 +66,7 @@ public class OdoSightSupport extends AbstractVerticle {
 
 
         log.info("Initializing Sqlite Service Proxy");
-        sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+        storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
         elasticService = ElasticsearchService.createProxy(vertx.getDelegate(), ELASTICSEARCH_SERVICE_ADDRESS);
 
         HttpServerOptions options = new HttpServerOptions()
@@ -414,7 +414,7 @@ public class OdoSightSupport extends AbstractVerticle {
             String dayString = f.format(new Date());
 
             String logPath = DATABASE_LOG_NAME_PREFIX + dayString + DATABASE_LOG_NAME_SUFFIX;
-            LogParser logParser = new LogParser(logEntry->sqliteService.insertLogEntry(logEntry.toJson()));
+            LogParser logParser = new LogParser(logEntry->storageService.insertLogEntry(logEntry.toJson()));
             logParser.parseDatabaseLogFile(logPath)
                     .onSuccess(done->log.info("Parsed {} database audit log entries", logParser.parseCount))
                     .onFailure(err->log.error(err.getMessage(), err));

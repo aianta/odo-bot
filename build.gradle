@@ -174,6 +174,9 @@ dependencies {
     // https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
     implementation group: 'org.xerial', name: 'sqlite-jdbc', version: '3.43.2.2'
 
+    // https://mvnrepository.com/artifact/org.postgresql/postgresql (storage.backend: postgres in config/main.yaml)
+    implementation group: 'org.postgresql', name: 'postgresql', version: '42.7.8'
+
     // https://mvnrepository.com/artifact/com.fasterxml.woodstox/woodstox-core
     implementation group: 'com.fasterxml.woodstox', name: 'woodstox-core', version: '6.6.0'
 
@@ -229,5 +232,20 @@ compileJava{
 
 test {
     useJUnitPlatform()
+    // The Postgres variants of the storage contract tests run only when given a server, e.g.
+    //   gradlew test -Dodobot.test.postgres=jdbc:postgresql://localhost:5432/postgres -Dodobot.test.postgres.password=odobot
+    // They create and drop their own odobot_test_* databases.
+    systemProperties System.getProperties().findAll { it.key.toString().startsWith('odobot.test.') }
 }
 
+
+// Snapshot the live trajectory store (storage block of config/main.yaml) into a SQLite file, e.g. while OdoBot is
+// stopped:  gradlew trajectorySnapshot --args="[out.db] [experimentId]"
+tasks.register('trajectorySnapshot', JavaExec) {
+    group = 'odobot'
+    description = 'Write a SQLite snapshot of the trajectory store configured in config/main.yaml.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ca.ualberta.odobot.trajectory.TrajectorySnapshots'
+    jvmArgs = ['--enable-preview']
+    workingDir = projectDir
+}

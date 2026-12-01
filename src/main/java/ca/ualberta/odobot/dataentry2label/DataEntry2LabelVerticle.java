@@ -8,7 +8,7 @@ import ca.ualberta.odobot.semanticflow.SemanticSequencer;
 import ca.ualberta.odobot.semanticflow.model.*;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 import ca.ualberta.odobot.semanticflow.navmodel.nodes.*;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpMethod;
@@ -47,7 +47,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
         return "config/dataentry2label.yaml";
     }
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
 
     public static ElasticsearchService elasticsearchService;
 
@@ -63,7 +63,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
                 .register(DataEntry2LabelService.class, dataEntry2LabelService);
 
         //Init SQLite Service Proxy
-        sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+        storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
 
         //Init ElasticSearch Service Proxy
         elasticsearchService = ElasticsearchService.createProxy(vertx.getDelegate(), ELASTICSEARCH_SERVICE_ADDRESS);
@@ -88,7 +88,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
     }
 
     private void dedupeLabels(RoutingContext rc){
-        sqliteService.getAllDataEntryAnnotations()
+        storageService.getAllDataEntryAnnotations()
                 .compose(annotations->dataEntry2LabelService.standardizeLabels(annotations))
                 .onFailure(err->log.error(err.getMessage(),err))
                 .onSuccess(standardizedLabels->{
@@ -101,7 +101,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
 
         List<NavNode> nodesForInputParameters = neo4j.getNodesForInputParameters();
 
-        sqliteService.getAllDataEntryAnnotations()
+        storageService.getAllDataEntryAnnotations()
                 .onSuccess(annotations->{
 
                     nodesForInputParameters.stream()
@@ -156,7 +156,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
 
     private void generateDataEntryLabels(RoutingContext rc){
 
-        sqliteService.getAllDataEntryInfo()
+        storageService.getAllDataEntryInfo()
                 .compose(dataEntries-> Future.join(dataEntries.stream().map(dataEntry->dataEntry2LabelService.generateLabelAndDescription(dataEntry).otherwise((JsonObject) null)).collect(Collectors.toList())))
                 .compose(compositeFuture->{
 
@@ -171,7 +171,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
                     rc.put("dataEntryLabels", results);
 
                     return Future.all(
-                            results.stream().map(sqliteService::saveDataEntryAnnotation).collect(Collectors.toList())
+                            results.stream().map(storageService::saveDataEntryAnnotation).collect(Collectors.toList())
                     );
                 })
                 .onSuccess(done->{
@@ -405,7 +405,7 @@ public class DataEntry2LabelVerticle extends HttpServiceVerticle {
 
                                 })
                                 .filter(Objects::nonNull)
-                                .map(json->sqliteService.saveDataEntryInfo(json))
+                                .map(json->storageService.saveDataEntryInfo(json))
                                 .collect(Collectors.toList()));
                     }).compose(done->{
                         log.info("Finished processing data entries for timeline/flight {}", flightId);

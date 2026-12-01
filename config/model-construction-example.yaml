@@ -3,9 +3,9 @@ port: 8055
 odoLshHost: "127.0.0.1"
 odoLshPort: 5000
 apiPathPrefix: "/api/*"
-sqliteVectorConfig:
-  databasePath: "db/odobot.db"
-  extensionPath: "libs/vector"
+# Embedding settings of the synthetic-task vectors. Where they are stored (and the SQLite vector extension) is the
+# storage block of main.yaml.
+vectorConfig:
   embeddingModel: "text-embedding-3-large"
   syntheticTaskVectorTable: 'synthetic_task_vectors'
   distance: "COSINE" #Options are  distance=L1, distance=L2, distance=COSINE, distance=DOT, distance=SQUARED_L2, or distance=HAMMING

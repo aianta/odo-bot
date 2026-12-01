@@ -2,7 +2,7 @@ package ca.ualberta.odobot.semanticflow.navmodel;
 
 import ca.ualberta.odobot.guidance.execution.ExecutionParameter;
 import ca.ualberta.odobot.logpreprocessor.LogPreprocessor;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import ca.ualberta.odobot.taskplanner.TaskParameterEvaluator;
 import ca.ualberta.odobot.taskplanner.TaskPlanningEvaluator;
 import ca.ualberta.odobot.taskplanner.TaskPlanningEvaluatorForSingleTargets;
@@ -29,7 +29,7 @@ public class NavPathsConstructor {
      */
     public Map<String, String> globalParameterMap;
 
-    private SqliteService sqliteService;
+    private StorageService storageService;
 
     private class DoesNotIncludeNodes implements Predicate<Path> {
         private Set<String> exclude; //Set of node ids to exclude from paths.
@@ -112,9 +112,9 @@ public class NavPathsConstructor {
         }
     }
 
-    public NavPathsConstructor(GraphDB graphDB, SqliteService sqliteService){
+    public NavPathsConstructor(GraphDB graphDB, StorageService storageService){
         //this.db = graphDB.db;
-        this.sqliteService = sqliteService;
+        this.storageService = storageService;
 
         //Populate the global parameter map.
         this.globalParameterMap = LogPreprocessor.neo4j.getGlobalParameterMap();

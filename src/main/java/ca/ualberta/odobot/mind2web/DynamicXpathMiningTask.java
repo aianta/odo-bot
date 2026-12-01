@@ -2,7 +2,7 @@ package ca.ualberta.odobot.mind2web;
 
 import ca.ualberta.odobot.logpreprocessor.LogPreprocessor;
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import org.jsoup.nodes.Document;
@@ -53,7 +53,7 @@ public class DynamicXpathMiningTask implements Runnable{
         promise.complete(minedDynamicXpaths);
 
         //Save result to database.
-        minedDynamicXpaths.forEach(dynamicXpath->Mind2WebService.sqliteService.saveDynamicXpathForWebsite(dynamicXpath.toJson(), dynamicXpath.toString(), id, website));
+        minedDynamicXpaths.forEach(dynamicXpath->Mind2WebService.storageService.saveDynamicXpathForWebsite(dynamicXpath.toJson(), dynamicXpath.toString(), id, website));
 
 
     }

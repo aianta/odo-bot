@@ -200,7 +200,7 @@ Both agents talk to an OpenAI-compatible server through one set of client settin
 | `timeout_seconds`, `max_attempts` | `130`, `5` | Per request timeout, and attempts per model call. |
 
 - **Uncharted mode** always uses these settings, with the defaults when there is no `llm` object.
-- **Charted mode** uses them for every chat completion of the task planner, Snippet2XML and DataEntry2Label services while a task runs, instead of the services' yaml `openAI` settings. Without an `llm` object those yaml settings apply, as before. The similar-task search keeps using OpenAI embeddings (`sqliteVectorConfig` in `config/model-construction.yaml`), because `db/odobot.db` holds `text-embedding-3-large` vectors, so a charted run needs an OpenAI key even against a local server. Any `<think>` block a server returns inside an answer is removed before the services read it.
+- **Charted mode** uses them for every chat completion of the task planner, Snippet2XML and DataEntry2Label services while a task runs, instead of the services' yaml `openAI` settings. Without an `llm` object those yaml settings apply, as before. The similar-task search keeps using OpenAI embeddings (`vectorConfig` in `config/model-construction.yaml`), because the odobot store (`db/odobot.db`, or Postgres with `storage.backend: postgres` in `config/main.yaml`) holds `text-embedding-3-large` vectors, so a charted run needs an OpenAI key even against a local server. Any `<think>` block a server returns inside an answer is removed before the services read it.
 
 To use an OpenAI model, set `base_url` to `null` and omit the settings OpenAI does not accept, as `cascon-experiment.json` and `cascon-experiment-smoke-test.json` do:
 

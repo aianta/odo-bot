@@ -1,9 +1,15 @@
 ---
 name: odobot-instances
-description: Launch N independent OdoBot + Firefox container pairs on odobot-net and submit one evaluate request to each at the same time, e.g. to run the uncharted agent against several WebArena environments in parallel. Use when the user wants concurrent OdoBot task executions, multiple OdoBot instances, or parallel evaluation runs; also covers status, teardown and the caveats of running them concurrently.
+description: DEPRECATED (2026-12-01), do not use for new work. Launched N OdoBot + Firefox container pairs to run tasks concurrently; one OdoBot now runs tasks concurrently itself (maxConcurrentTasks, see the run-experiment and webarena-scheduler skills). Use only if the user explicitly asks for separate OdoBot instances or to tear down instances this script started.
 ---
 
-# Multiple OdoBot instances
+# Multiple OdoBot instances (deprecated)
+
+> **Deprecated 2026-12-01.** One OdoBot instance runs several task executions at once: set `maxConcurrentTasks` in
+> the evaluate request (see the run-experiment skill), or let the webarena-scheduler skill do it. With
+> `storage.backend: postgres` in `config/main.yaml` the odobot and trajectory stores no longer limit OdoBot to one
+> writer either. Don't start new runs with this skill. It is kept for tearing down instances it started
+> (`-Action down`) and for the rare case where the user asks for separate OdoBot processes.
 
 The proven way to run tasks concurrently is one OdoBot container **and** one Firefox grid per concurrent execution, with each pair getting its own evaluate request. `odobot-instances.ps1` (next to this file) does this.
 
@@ -107,7 +113,8 @@ The browser runs inside `selenium-firefox-i`, so each environment's web app must
 5. **Mounts are shared.**
    - `config`, `libs` and `db` are mounted into every OdoBot.
    - Uncharted runs don't use the navigation-model databases.
-   - Charted runs read and write SQLite/graph stores under `db`, and concurrent writers may lock or corrupt them. Prefer uncharted runs, or give charted instances separate copies.
+   - Charted runs read and write the odobot store and the Neo4j graph under `db`. With `storage.backend: postgres` in `config/main.yaml`, the odobot store (and the trajectory store) are one Postgres database every instance can share. With `sqlite`, concurrent writers may lock or corrupt `db/odobot.db`. The embedded Neo4j graph is single-writer under either backend. Prefer uncharted runs, or give charted instances separate graph copies.
+   - The trajectory store: with sqlite, only one instance holds `db/trajectories.db` and the others answer `503` to `saveTrajectories`; with postgres every instance writes it. Staged trajectories in the shared `db/staging` are claimed by one instance each.
    - LLM settings come from each request's `llm` object, so instances can use different models. Settings from `config/*.yaml` are shared.
 6. **Telemetry is shared too.** Every instance reports to the same Elasticsearch indices. Separate them by `ExperimentId`, which has the `-<i>` suffix.
 7. **Watch resources.**

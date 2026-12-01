@@ -1,53 +1,41 @@
 package ca.ualberta.odobot.trajectory;
 
-import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.sqlite.SQLiteConfig;
 
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.sql.Types;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
- * One connection to a trajectory database, {@code db/trajectories.db} or any file of its schema (a snapshot, a
- * Trajectory Debugger export): its schema, and inserting and reading trajectories. {@link TrajectoryStore} writes the
- * experiment database through it, so every file of this schema is written by the same code.
+ * One connection to a SQLite file of the trajectory schema: the live store's {@code db/trajectories.db} when
+ * {@code storage.backend} is sqlite, and every snapshot, Trajectory Debugger export and import whatever the backend.
+ * Its schema, and inserting and reading trajectories, so every file of this schema is written by the same code.
+ *
+ * <p>Allows one writer at a time: {@link #claimWriter} refuses while another OdoBot's heartbeat is fresh.</p>
  *
  * <p>Not thread safe: use one from one thread at a time. A writable database is left in a transaction; the caller
  * commits or rolls back.</p>
  */
-public final class TrajectoryDatabase implements AutoCloseable {
+public final class TrajectoryDatabase extends AbstractTrajectoryRepository {
 
     private static final Logger log = LoggerFactory.getLogger(TrajectoryDatabase.class);
 
     private final Path file;
-    private final boolean readOnly;
-    private final Connection connection;
-
-    /**
-     * The columns rows are inserted with, by table, see {@link #insertColumns}.
-     */
-    private final Map<String, List<String>> insertColumns = new HashMap<>();
 
     private TrajectoryDatabase(Path file, boolean readOnly, Connection connection) {
+        super(connection, readOnly);
         this.file = file;
-        this.readOnly = readOnly;
-        this.connection = connection;
     }
 
     /**
@@ -85,29 +73,13 @@ public final class TrajectoryDatabase implements AutoCloseable {
         return new TrajectoryDatabase(file, true, connection);
     }
 
-    public Connection connection() {
-        return connection;
-    }
-
     public Path file() {
         return file;
     }
 
-    public boolean isClosed() throws SQLException {
-        return connection.isClosed();
-    }
-
-    public void commit() throws SQLException {
-        connection.commit();
-    }
-
-    public void rollback() throws SQLException {
-        connection.rollback();
-    }
-
     @Override
-    public void close() throws SQLException {
-        connection.close();
+    public String describe() {
+        return file.toString();
     }
 
     // ---------------------------------------------------------------- schema
@@ -120,7 +92,7 @@ public final class TrajectoryDatabase implements AutoCloseable {
             String found = schemaVersion();
             if (found == null) {
                 statement.execute("INSERT INTO dataset_meta(key, value) VALUES ('schema_version', '" + TrajectoryStore.SCHEMA_VERSION + "')");
-                statement.execute("INSERT OR IGNORE INTO dataset_meta(key, value) VALUES ('created_at', '" + Instant.now() + "')");
+                statement.execute("INSERT INTO dataset_meta(key, value) VALUES ('created_at', '" + Instant.now() + "') ON CONFLICT (key) DO NOTHING");
             } else if (found.equals("2") && TrajectoryStore.SCHEMA_VERSION == 3) {
                 migrateFrom2();
             } else if (!String.valueOf(TrajectoryStore.SCHEMA_VERSION).equals(found)) {
@@ -181,118 +153,52 @@ public final class TrajectoryDatabase implements AutoCloseable {
         return columns;
     }
 
-    /**
-     * @return the columns rows of the table are inserted with: all but its INTEGER PRIMARY KEY, which is the rowid.
-     * Generated columns are not listed by table_info.
-     */
-    private List<String> insertColumns(String table) throws SQLException {
-        List<String> columns = insertColumns.get(table);
-        if (columns == null) {
-            columns = new ArrayList<>();
-            List<String> key = new ArrayList<>();
-            String rowid = null;
-            try (Statement statement = connection.createStatement();
-                 ResultSet info = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
-                while (info.next()) {
-                    columns.add(info.getString("name"));
-                    if (info.getInt("pk") > 0) {
-                        key.add(info.getString("name"));
-                        if ("INTEGER".equalsIgnoreCase(info.getString("type"))) {
-                            rowid = info.getString("name");
-                        }
-                    }
-                }
+    @Override
+    public List<String> columns(String table) throws SQLException {
+        List<String> columns = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("PRAGMA table_xinfo(" + table + ")")) {
+            while (rows.next()) {
+                columns.add(rows.getString("name"));
             }
-            //Only a primary key of one INTEGER column is the rowid.
-            if (key.size() == 1 && key.get(0).equals(rowid)) {
-                columns.remove(rowid);
-            }
-            insertColumns.put(table, columns);
         }
         return columns;
     }
 
-    // ---------------------------------------------------------------- writing
-
     /**
-     * Insert one staged trajectory, replacing any earlier one of the same experiment and evalId. Does not commit.
+     * All but the table's INTEGER PRIMARY KEY, which is the rowid. Generated columns are not listed by table_info.
      */
-    public void insert(StagedTrajectory staged) throws SQLException {
-        if (readOnly) {
-            throw new IllegalStateException(file + " is open read-only");
-        }
-        JsonObject t = staged.trajectory();
-        try (PreparedStatement delete = connection.prepareStatement("DELETE FROM trajectories WHERE experiment_id = ? AND eval_id = ?")) {
-            delete.setString(1, staged.experimentId());
-            delete.setString(2, staged.evalId());
-            delete.executeUpdate();
-        }
-
-        insertRow("trajectories", t);
-
-        Map<String, Long> domIds = new HashMap<>();
-        try (PreparedStatement insertDom = connection.prepareStatement("INSERT OR IGNORE INTO dom_snapshots(sha256, html, bytes) VALUES (?, ?, ?)");
-             PreparedStatement selectDom = connection.prepareStatement("SELECT id FROM dom_snapshots WHERE sha256 = ?")) {
-            for (Map.Entry<String, Object> dom : staged.doms()) {
-                String html = (String) dom.getValue();
-                insertDom.setString(1, dom.getKey());
-                insertDom.setString(2, html);
-                insertDom.setLong(3, html.getBytes(StandardCharsets.UTF_8).length);
-                insertDom.executeUpdate();
-                selectDom.setString(1, dom.getKey());
-                try (ResultSet row = selectDom.executeQuery()) {
-                    row.next();
-                    domIds.put(dom.getKey(), row.getLong(1));
+    @Override
+    protected List<String> readInsertColumns(String table) throws SQLException {
+        List<String> columns = new ArrayList<>();
+        List<String> key = new ArrayList<>();
+        String rowid = null;
+        try (Statement statement = connection.createStatement();
+             ResultSet info = statement.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (info.next()) {
+                columns.add(info.getString("name"));
+                if (info.getInt("pk") > 0) {
+                    key.add(info.getString("name"));
+                    if ("INTEGER".equalsIgnoreCase(info.getString("type"))) {
+                        rowid = info.getString("name");
+                    }
                 }
             }
         }
-
-        Map<String, Long> entityIds = new HashMap<>();
-        for (Object o : staged.entities()) {
-            JsonObject entity = ((JsonObject) o).copy();
-            entity.put("trajectory_id", t.getString("id"));
-            String sha = entity.getString("dom_sha256");
-            entity.put("dom_snapshot_id", sha == null ? null : domIds.get(sha));
-            entityIds.put(entity.getString("timeline") + ":" + entity.getInteger("position"),
-                    insertRow("timeline_entities", entity));
+        //Only a primary key of one INTEGER column is the rowid.
+        if (key.size() == 1 && key.get(0).equals(rowid)) {
+            columns.remove(rowid);
         }
-
-        Map<Integer, Long> stepIds = new HashMap<>();
-        for (Object o : staged.steps()) {
-            JsonObject step = ((JsonObject) o).copy();
-            step.put("trajectory_id", t.getString("id"));
-            step.put("input_observation", entityIds.get(step.getString("input_observation_key")));
-            step.put("result_observation", entityIds.get(step.getString("result_observation_key")));
-            stepIds.put(step.getInteger("step_number"), insertRow("agent_steps", step));
-        }
-
-        for (Object o : staged.links()) {
-            JsonObject link = ((JsonObject) o).copy();
-            Long stepId = stepIds.get(link.getInteger("step_number"));
-            Long entityId = entityIds.get(link.getString("entity_key"));
-            if (stepId == null || entityId == null) {
-                log.warn("Dropping a link to step {} or entity {} that the trajectory of {} lacks.",
-                        link.getInteger("step_number"), link.getString("entity_key"), staged.evalId());
-                continue;
-            }
-            link.put("step_id", stepId).put("entity_id", entityId);
-            insertRow("step_entity_links", link);
-        }
+        return columns;
     }
 
     /**
-     * Insert a row from a JSON object. JSON objects and arrays are stored as JSON text.
-     *
      * @return the new row's rowid.
      */
-    private long insertRow(String table, JsonObject row) throws SQLException {
-        List<String> columns = insertColumns(table);
-        String sql = "INSERT INTO %s(%s) VALUES (%s)".formatted(table, String.join(", ", columns),
-                String.join(", ", columns.stream().map(c -> "?").toList()));
+    @Override
+    protected long executeInsert(String table, String sql, Binder binder) throws SQLException {
         try (PreparedStatement insert = connection.prepareStatement(sql)) {
-            for (int i = 0; i < columns.size(); i++) {
-                bind(insert, i + 1, row.getValue(columns.get(i)));
-            }
+            binder.bind(insert);
             insert.executeUpdate();
         }
         //The driver does not implement getGeneratedKeys; a connection is only used from one thread.
@@ -301,113 +207,110 @@ public final class TrajectoryDatabase implements AutoCloseable {
         }
     }
 
-    private static void bind(PreparedStatement statement, int index, Object value) throws SQLException {
-        if (value == null) {
-            statement.setNull(index, Types.NULL);
-        } else if (value instanceof JsonObject || value instanceof JsonArray) {
-            statement.setString(index, value.toString());
-        } else if (value instanceof Boolean flag) {
-            statement.setInt(index, flag ? 1 : 0);
-        } else if (value instanceof Integer || value instanceof Long) {
-            statement.setLong(index, ((Number) value).longValue());
-        } else if (value instanceof Number number) {
-            statement.setDouble(index, number.doubleValue());
+    // ---------------------------------------------------------------- the one writer
+
+    /**
+     * Take the database unless another OdoBot holds it: one whose heartbeat is fresh and that runs elsewhere. An earlier
+     * run in the same container is gone, since a container runs one OdoBot.
+     */
+    @Override
+    public void claimWriter(String writerId) throws SQLException {
+        JsonObject current = null;
+        try (PreparedStatement select = connection.prepareStatement("SELECT value FROM dataset_meta WHERE key = 'writer'");
+             ResultSet row = select.executeQuery()) {
+            if (row.next()) {
+                current = new JsonObject(row.getString(1));
+            }
+        }
+        if (current != null) {
+            boolean fresh = System.currentTimeMillis() - current.getLong("heartbeatAt", 0L) < TrajectoryStore.HEARTBEAT_STALE_MS;
+            boolean elsewhere = !hostOf(writerId).equals(hostOf(current.getString("id", "")));
+            if (fresh && elsewhere) {
+                throw new IllegalStateException("another OdoBot (%s) is writing %s, its heartbeat is %d s old".formatted(
+                        current.getString("id"), file, (System.currentTimeMillis() - current.getLong("heartbeatAt")) / 1000));
+            }
+        }
+        heartbeat(writerId);
+    }
+
+    @Override
+    public void heartbeat(String writerId) throws SQLException {
+        putMeta("writer", new JsonObject().put("id", writerId).put("heartbeatAt", System.currentTimeMillis()).encode());
+        connection.commit();
+    }
+
+    @Override
+    public void releaseWriter(String writerId) {
+        try {
+            if (connection.isClosed()) {
+                return;
+            }
+            try (PreparedStatement delete = connection.prepareStatement("DELETE FROM dataset_meta WHERE key = 'writer' AND value LIKE ?")) {
+                delete.setString(1, "%\"" + writerId.replace("%", "") + "\"%");
+                delete.executeUpdate();
+            }
+            connection.commit();
+        } catch (SQLException e) {
+            log.warn("Could not release the trajectory database: {}", e.getMessage());
+        }
+    }
+
+    static String hostOf(String id) {
+        int slash = id.indexOf('/');
+        return slash == -1 ? id : id.substring(0, slash);
+    }
+
+    // ---------------------------------------------------------------- maintenance
+
+    /**
+     * The whole file with {@code VACUUM INTO}; one experiment by copying its rows.
+     */
+    @Override
+    public void snapshotTo(Path target, String experimentId) throws SQLException {
+        if (Files.exists(target)) {
+            throw new SQLException(target + " already exists");
+        }
+        if (experimentId != null) {
+            if (!readOnly) {
+                connection.commit();
+            }
+            TrajectoryCopier.copy(connection, target, experimentId);
+            return;
+        }
+        if (readOnly) {
+            //VACUUM INTO through a read-only connection fails on generated columns; the backup API copies the pages.
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate("backup to \"" + target.toAbsolutePath().toString().replace('\\', '/') + "\"");
+            }
         } else {
-            statement.setString(index, value.toString());
+            //VACUUM can't run inside a transaction.
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(true);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("VACUUM INTO '" + target.toString().replace("'", "''") + "'");
+            } finally {
+                connection.setAutoCommit(autoCommit);
+            }
+        }
+        //A snapshot is nobody's to write: drop the writer heartbeat it copied.
+        try (Connection copy = DriverManager.getConnection("jdbc:sqlite:" + target); Statement statement = copy.createStatement()) {
+            statement.executeUpdate("DELETE FROM dataset_meta WHERE key = 'writer' OR key LIKE 'writer:%'");
         }
     }
 
-    // ---------------------------------------------------------------- reading
-
-    /**
-     * @return each experiment in the database, {@code {experiment_id, trajectories, first_collected_at}}, newest first.
-     */
-    public List<JsonObject> experiments() throws SQLException {
-        return query("""
-                SELECT experiment_id, COUNT(*) AS trajectories, MIN(collected_at) AS first_collected_at
-                FROM trajectories GROUP BY experiment_id ORDER BY first_collected_at DESC""");
-    }
-
-    /**
-     * @return the trajectories of an experiment, without their large columns, with the size of their charted timeline.
-     */
-    public List<JsonObject> trajectories(String experimentId) throws SQLException {
-        return query("""
-                SELECT t.id, t.eval_id, t.experiment_id, t.webarena_task_id, t.task_description, t.execution_mode, t.agent,
-                       t.model, t.eval_result, t.score, t.end_reason, t.collected_at,
-                       (SELECT COUNT(*) FROM timeline_entities e WHERE e.trajectory_id = t.id AND e.timeline = 'charted') AS charted_entities
-                FROM trajectories t WHERE t.experiment_id = ? ORDER BY t.webarena_task_id, t.eval_id""", experimentId);
-    }
-
-    /**
-     * Read a trajectory back as it was staged: its {@code trajectories} row, the rows of one of its timelines with
-     * {@code dom_sha256} in place of {@code dom_snapshot_id}, and those rows' page snapshots. Database ids
-     * ({@code id}, {@code trajectory_id}, {@code dom_snapshot_id}) and generated columns are left out of the entity
-     * rows; JSON columns are kept as the text they were stored as.
-     *
-     * @param timeline {@code charted} or {@code uncharted}.
-     * @return the trajectory, or null if the database has no trajectory of that id.
-     */
-    public StagedTrajectory readTrajectory(String trajectoryId, String timeline) throws SQLException {
-        List<JsonObject> rows = query("SELECT * FROM trajectories WHERE id = ?", trajectoryId);
-        if (rows.isEmpty()) {
-            return null;
-        }
-        JsonObject trajectory = rows.get(0);
-        trajectory.remove("success"); //Generated.
-
-        JsonArray entities = new JsonArray();
-        JsonObject doms = new JsonObject();
-        for (JsonObject entity : query("""
-                SELECT e.*, d.sha256 AS dom_sha256, d.html AS dom_html FROM timeline_entities e
-                LEFT JOIN dom_snapshots d ON d.id = e.dom_snapshot_id
-                WHERE e.trajectory_id = ? AND e.timeline = ? ORDER BY e.position""", trajectoryId, timeline)) {
-            entity.remove("id");
-            entity.remove("trajectory_id");
-            entity.remove("dom_snapshot_id");
-            Object html = entity.remove("dom_html");
-            if (entity.getString("dom_sha256") != null && html != null) {
-                doms.put(entity.getString("dom_sha256"), html);
+    @Override
+    public int vacuum() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            int dropped = statement.executeUpdate("DELETE FROM dom_snapshots WHERE id NOT IN "
+                    + "(SELECT dom_snapshot_id FROM timeline_entities WHERE dom_snapshot_id IS NOT NULL)");
+            connection.commit();
+            connection.setAutoCommit(true);
+            try {
+                statement.execute("VACUUM");
+            } finally {
+                connection.setAutoCommit(false);
             }
-            entities.add(entity);
+            return dropped;
         }
-
-        List<String> files = new ArrayList<>();
-        for (Object o : entities) {
-            JsonObject entity = (JsonObject) o;
-            for (String column : List.of("screenshot_path", "crop_path")) {
-                String path = entity.getString(column);
-                if (path != null) {
-                    files.add(path);
-                }
-            }
-        }
-        String evalId = trajectory.getString("eval_id");
-        return new StagedTrajectory(trajectory.getString("experiment_id"), evalId, TrajectoryWriter.fileStem(evalId),
-                trajectory, entities, doms, new JsonArray(), new JsonArray(), files);
-    }
-
-    private List<JsonObject> query(String sql, Object... parameters) throws SQLException {
-        List<JsonObject> rows = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            for (int i = 0; i < parameters.length; i++) {
-                bind(statement, i + 1, parameters[i]);
-            }
-            try (ResultSet result = statement.executeQuery()) {
-                ResultSetMetaData meta = result.getMetaData();
-                while (result.next()) {
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    for (int c = 1; c <= meta.getColumnCount(); c++) {
-                        Object value = result.getObject(c);
-                        if (value instanceof byte[] bytes) {
-                            value = new String(bytes, StandardCharsets.UTF_8);
-                        }
-                        row.put(meta.getColumnLabel(c), value);
-                    }
-                    rows.add(new JsonObject(row));
-                }
-            }
-        }
-        return rows;
     }
 }

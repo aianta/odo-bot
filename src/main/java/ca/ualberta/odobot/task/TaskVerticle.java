@@ -7,7 +7,7 @@ import ca.ualberta.odobot.explorer.EvaluationTaskRequestFields;
 import ca.ualberta.odobot.guidance.*;
 import ca.ualberta.odobot.guidance.execution.ExecutionRequest;
 import ca.ualberta.odobot.guidance.uncharted.Qwen38Agent;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import ca.ualberta.odobot.task.webarena.WebArenaEvaluationSettings;
 import ca.ualberta.odobot.task.webarena.WebArenaTaskConfig;
 import ca.ualberta.odobot.task.webarena.WebArenaTaskEvaluator;
@@ -31,7 +31,7 @@ import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_SERVICE_ADDRESS;
+import static ca.ualberta.odobot.logpreprocessor.Constants.STORAGE_SERVICE_ADDRESS;
 import static ca.ualberta.odobot.logpreprocessor.Constants.TELEMETRY_SERVICE_ADDRESS;
 
 /**
@@ -363,7 +363,7 @@ public class TaskVerticle extends AbstractVerticle {
                     .snippet2XML(platform.snippet2XmlPrototype().withScope(llmScope))
                     .graphDb(platform.graphDb())
                     .neo4J(platform.neo4j())
-                    .sqlite(SqliteService.createProxy(vertx, SQLITE_SERVICE_ADDRESS))
+                    .storage(StorageService.createProxy(vertx, STORAGE_SERVICE_ADDRESS))
                     .task(agentTask)
                     .artifactDir(experimentFolderPath)
                     .evalId(evalId)

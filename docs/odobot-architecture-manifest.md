@@ -57,7 +57,7 @@ on event-loop or worker threads, and these settings just suppress the warnings.
 
 | Key | Verticle deployed | Notes |
 |---|---|---|
-| `LogPreProcessor` | `logpreprocessor.LogPreprocessor` | **Must be true** — owns the embedded Neo4j and registers `sqlite-service`, `elasticsearch-service`, `domsequencing-service`. |
+| `LogPreProcessor` | `logpreprocessor.LogPreprocessor` | **Must be true** — owns the embedded Neo4j and registers `storage-service`, `elasticsearch-service`, `domsequencing-service`. |
 | `TrajectoryDebugger` | `debugger.TrajectoryDebuggerVerticle` | Web app (Vue) for recording trajectories by hand, cutting, annotating, importing and exporting timelines, and OdoX diagnostics. |
 | `OdoSightSupport` | `web.OdoSightSupport` | Endpoints called by the Odo Sight extension / scrape tooling. |
 | `TPG` | `tpg.TPGVerticle` | ⚠️ Currently `false`. Tangled Program Graph learner. |
@@ -140,7 +140,7 @@ flowchart LR
     end
     subgraph P3["3. public static fields (implicit coupling)"]
         direction TB
-        ST["LogPreprocessor.graphDB / .neo4j / .localizer<br/>TaskPlannerVerticle.service · Snippet2XMLVerticle.snippet2XML<br/>TelemetryVerticle.telemetryService · ExplorerVerticle.sqliteService"]
+        ST["LogPreprocessor.graphDB / .neo4j / .localizer<br/>TaskPlannerVerticle.service · Snippet2XMLVerticle.snippet2XML<br/>TelemetryVerticle.telemetryService · ExplorerVerticle.storageService"]
     end
     P1 --> P2
     P2 -.-> P3
@@ -152,12 +152,12 @@ All addresses are string constants in `logpreprocessor/Constants.java`.
 
 | Address | Interface | Registered by (`ServiceBinder`) | Consumed by (`createProxy` / `ServiceProxyBuilder`) |
 |---|---|---|---|
-| `sqlite-service` | `sqlite.SqliteService` | `LogPreprocessor` **and** `Mind2WebService` ⚠️ (see §7.1) | `ExplorerVerticle`, `OdoSightSupport`, `ModelConstructionVerticle`, `Snippet2XMLVerticle`, `TaskPlannerVerticle`, `DataEntry2LabelVerticle`, `Extractor`, `TPGVerticle`, `AbstractPreprocessingPipeline` |
+| `storage-service` | `storage.StorageService` | `LogPreprocessor` **and** `Mind2WebService` ⚠️ (see §7.1) | `ExplorerVerticle`, `OdoSightSupport`, `ModelConstructionVerticle`, `Snippet2XMLVerticle`, `TaskPlannerVerticle`, `DataEntry2LabelVerticle`, `Extractor`, `TPGVerticle`, `AbstractPreprocessingPipeline` |
 | `elasticsearch-service` | `elasticsearch.ElasticsearchService` | `LogPreprocessor` (registered with an 86 400 s timeout) | `OdoSightSupport`, `DataEntry2LabelVerticle`, `ModelConstructionVerticle` (300 s), `Extractor` (1 h), `TPGVerticle`, `AbstractPreprocessingPipeline` |
 | `domsequencing-service` | `domsequencing.DOMSequencingService` | `LogPreprocessor` | `TPGVerticle`, `AbstractPreprocessingPipeline` |
 | `snippet-extractor-service` | `snippets.SnippetExtractorService` | `snippets.Extractor` | `LogPreprocessor` (the proxy is injected into `ElasticsearchService.create`) |
 | `task-planner-service` | `taskplanner.TaskPlannerService` | `TaskPlannerVerticle` | `ExplorerVerticle` (1 h timeout), `ModelConstructionVerticle` (1 h timeout) |
-| `sqlite-vector-service` | `sqlite.SqliteVectorService` | `ModelConstructionVerticle` | `TaskPlannerVerticle` |
+| `vector-service` | `storage.VectorService` | `ModelConstructionVerticle` | `TaskPlannerVerticle` |
 | `snippet2xml-service` | `snippet2xml.Snippet2XMLService` | `Snippet2XMLVerticle` | *(no proxy consumers — callers use the static field instead)* |
 | `dataentry2label-service` | `dataentry2label.DataEntry2LabelService` | `DataEntry2LabelVerticle` | *(no consumers)* |
 | `telemetry-service` | `telemetry.TelemetryService` | `TelemetryVerticle` | *(no proxy consumers — callers use the static field instead)* |
@@ -190,13 +190,13 @@ entirely. They are the main obstacle to deploying OdoBot's components separately
 ```mermaid
 flowchart TD
     LP["<b>LogPreprocessor</b><br/>graphDB · neo4j · localizer<br/>pathsConstructor · posPipeline<br/>minimalPipeline"]
-    TP["<b>TaskPlannerVerticle</b><br/>service · neo4j<br/>sqliteService · sqliteVectorService"]
-    S2X["<b>Snippet2XMLVerticle</b><br/>snippet2XML · sqliteService"]
-    EX["<b>ExplorerVerticle</b><br/>sqliteService"]
+    TP["<b>TaskPlannerVerticle</b><br/>service · neo4j<br/>storageService · vectorService"]
+    S2X["<b>Snippet2XMLVerticle</b><br/>snippet2XML · storageService"]
+    EX["<b>ExplorerVerticle</b><br/>storageService"]
     GU["<b>GuidanceVerticle</b><br/>_vertx"]
     TEL["<b>TelemetryVerticle</b><br/>telemetryService"]
-    M2W["<b>Mind2WebService</b><br/>sqliteService · neo4j"]
-    MC["<b>ModelConstructionVerticle</b><br/>sqliteService · elasticsearchService<br/>stateLabelingService · linkLabelingService<br/>taskPlannerService"]
+    M2W["<b>Mind2WebService</b><br/>storageService · neo4j"]
+    MC["<b>ModelConstructionVerticle</b><br/>storageService · elasticsearchService<br/>stateLabelingService · linkLabelingService<br/>taskPlannerService"]
     MVG["<b>MainVerticle</b><br/>ELASTICSEARCH_HOST · MODEL_OVERRIDE"]
 
     RM["guidance.RequestManager"]
@@ -282,7 +282,7 @@ The **keystone verticle**. Despite its "preprocessing" name it owns most shared 
 |---|---|
 | **Base** | `AbstractVerticle` (pre-dates `HttpServiceVerticle`) |
 | **Config** | none — host `0.0.0.0`, port **8078**, prefix `/api/*` are hard-coded. Pipeline definitions load from `odo-pipelines.json`. |
-| **Registers** | `sqlite-service` (`SqliteService.create`), `domsequencing-service` (`DOMSequencingService.create`), `elasticsearch-service` (`ElasticsearchService.create`, 86 400 s timeout) |
+| **Registers** | `storage-service` (`StorageService.create`), `domsequencing-service` (`DOMSequencingService.create`), `elasticsearch-service` (`ElasticsearchService.create`, 86 400 s timeout) |
 | **Consumes** | `snippet-extractor-service` proxy (passed into `ElasticsearchService.create`) |
 | **Statics exported** | `graphDB` (embedded Neo4j), `neo4j` (`Neo4JUtils` over Bolt), `localizer`, `pathsConstructor`, `posPipeline` (StanfordCoreNLP), `minimalPipeline`, `API_PATH_PREFIX` |
 
@@ -316,7 +316,7 @@ Each mounted pipeline gets this route family under `/api/preprocessing/pipelines
 |---|---|---|
 | GET | `/execute` | `beforeExecution → transience → timelines → semanticTrace → persist → timelineEntities → persist → activityLabels → persist → xes → persist → processModelVisualization → afterExecution → persist` |
 | GET | `/entities` | `timelines → timelineEntities` |
-| GET | `/makeTrainingExemplars` | loads `TrainingMaterials` from SQLite, then `makeTrainingExemplars` |
+| GET | `/makeTrainingExemplars` | loads `TrainingMaterials` from storage, then `makeTrainingExemplars` |
 | GET | `/construct/navmodel` | `timelines → navModel`, self-reroutes while a `todo` chunk list remains |
 | GET | `/large/construct/navmodel` | `chunkedSemanticTraces` then reroutes to `/construct/navmodel` |
 | GET | `/extractStateSamples` | `timelines → extractStateSamples` (self-rerouting) |
@@ -378,7 +378,7 @@ through `TrajectoryDatabase`; imports (`TimelineImporter`) read one read-only an
 |---|---|
 | **Base** | `AbstractVerticle` |
 | **Config** | none — `0.0.0.0:8079`, **no** `/api` prefix |
-| **Consumes** | `sqlite-service`, `elasticsearch-service` |
+| **Consumes** | `storage-service`, `elasticsearch-service` |
 | **Registers** | nothing |
 
 Ingestion-side support for the Odo Sight browser extension. Shells out to Logstash scrape
@@ -407,9 +407,9 @@ The **experiment driver**. Everything that runs a browser end-to-end goes throug
 |---|---|
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/explorer.yaml` — `host`, `port` (8076), `apiPathPrefix`, `evaluationScriptsPath`, `evaluationScript`, `outputArtifactsFolder`, `agentName`, `agentVersion` |
-| **Consumes** | `task-planner-service` (1 h send timeout), `sqlite-service` |
+| **Consumes** | `task-planner-service` (1 h send timeout), `storage-service` |
 | **Registers** | nothing |
-| **Statics exported** | `sqliteService` (read by `guidance.RequestManager`) |
+| **Statics exported** | `storageService` (read by `guidance.RequestManager`) |
 | **Code deps** | `TelemetryVerticle.telemetryService`; instantiates `TaskPlannerServiceImpl`, `Snippet2XMLServiceImpl`, `DataEntry2LabelServiceImpl` directly; imports `guidance.RequestManager` and `guidance.TokenUsageRecord` |
 
 | Method | Path | Purpose |
@@ -452,7 +452,7 @@ commands, and reports `TaskInstanceResults` to the telemetry service.
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/snippet-extraction.yaml` — `host`, `port` (8050), `apiPathPrefix`, `snippetOutputDir` |
 | **Registers** | `snippet-extractor-service` |
-| **Consumes** | `sqlite-service`, `elasticsearch-service` (1 h timeout) |
+| **Consumes** | `storage-service`, `elasticsearch-service` (1 h timeout) |
 | **Code deps** | `LogPreprocessor.graphDB` / `.neo4j` for reading `CollapsedClickNode`s |
 
 Mines **dynamic XPaths** from the navigation model, then applies them to DOM snapshots pulled
@@ -479,7 +479,7 @@ The **runtime execution engine**. This is where OdoBot actually drives a browser
 | **Registers** | nothing on the event bus |
 | **Consumes** | nothing via proxy |
 | **Statics exported** | `_vertx` (the raw delegate `Vertx`, used by `RequestManager` and `GuidanceConnectionManager` for timers) |
-| **Code deps** | `LogPreprocessor.graphDB` (Cypher for `/targetNodes`); transitively `TaskPlannerVerticle.service`, `Snippet2XMLVerticle.snippet2XML`, `ExplorerVerticle.sqliteService` |
+| **Code deps** | `LogPreprocessor.graphDB` (Cypher for `/targetNodes`); transitively `TaskPlannerVerticle.service`, `Snippet2XMLVerticle.snippet2XML`, `ExplorerVerticle.storageService` |
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -622,8 +622,8 @@ The **LLM planning brain**.
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/taskplanner.yaml` — `host`, `port` (8054), `apiPathPrefix`, `neo4j.{host,user,password}`, and a large `openAI` block (`secretKey`, `model`, `temperature`, `maxTokens`) with a per-operation prompt sub-block: `generateNodeAnnotation`, `selectMostRelevantTask`, `rewriteQueryTaskWithoutSpecificInputs`, `getRelevantResourceParameters`, `getRelevantObjectParameters`, `getInputParameterMappings`, `getTaskAPICalls`, `resolveDataEntryValue`, `selectPath`, `resolveRadioValue`, `resolveCheckboxValue`, `resolveSelectOption` |
 | **Registers** | `task-planner-service` |
-| **Consumes** | `sqlite-service`, `sqlite-vector-service` |
-| **Statics exported** | `service`, `sqliteService`, `sqliteVectorService`, `neo4j` |
+| **Consumes** | `storage-service`, `vector-service` |
+| **Statics exported** | `service`, `storageService`, `vectorService`, `neo4j` |
 | **Code deps** | `LogPreprocessor.graphDB` (begins transactions in `/computePath`) |
 
 | Method | Path | Status |
@@ -650,10 +650,10 @@ The **newest and largest** verticle (~1 700 lines). Builds and annotates the nav
 | | |
 |---|---|
 | **Base** | `HttpServiceVerticle` |
-| **Config** | `config/model-construction.yaml` — `host`, `port` (8055), `apiPathPrefix`, `odoLshHost`, `odoLshPort`, `sqliteVectorConfig`, `openAI` block |
-| **Registers** | `sqlite-vector-service` |
-| **Consumes** | `sqlite-service`, `task-planner-service` (1 h timeout), `elasticsearch-service` (300 s timeout) |
-| **Statics exported** | `sqliteService`, `elasticsearchService`, `stateLabelingService`, `linkLabelingService`, `taskPlannerService` |
+| **Config** | `config/model-construction.yaml` — `host`, `port` (8055), `apiPathPrefix`, `odoLshHost`, `odoLshPort`, `vectorConfig` (embedding settings; where vectors are stored is the `storage` block of `config/main.yaml`), `openAI` block |
+| **Registers** | `vector-service` |
+| **Consumes** | `storage-service`, `task-planner-service` (1 h timeout), `elasticsearch-service` (300 s timeout) |
+| **Statics exported** | `storageService`, `elasticsearchService`, `stateLabelingService`, `linkLabelingService`, `taskPlannerService` |
 | **In-process services** | `CleanerService` (with `TagAndAttributeStrategy`), `StateLabelingService`, `LinkLabelingService` — created via `create()`, **not** exposed on the event bus |
 | **Code deps** | `LogPreprocessor.minimalPipeline` (reuses its `chunkedSemanticTracesHandler` / `timelinesHandler`); `TaskPlannerVerticle.neo4j` (writes annotations) |
 | **External** | **Odo-LSH** service over HTTP (`odoLshHost:odoLshPort`) for MinHash/LSH clustering of DOM structures |
@@ -665,7 +665,7 @@ The **newest and largest** verticle (~1 700 lines). Builds and annotates the nav
 | GET | `/sampleDOMSnapshot` | Fetch a sample snapshot. |
 | POST | `/clean` | HTML cleaning via `CleanerService`. |
 | POST | `/nodeLinks` | Convert HTML into the node-link form fed to LSH. |
-| GET | `/loadDOMSnapshots` | Stream an ES index into SQLite (event-bus streaming, §4.2). |
+| GET | `/loadDOMSnapshots` | Stream an ES index into storage (event-bus streaming, §4.2). |
 | GET | `/buildStateClusters` | Cluster application states. |
 | GET | `/mineCommonSubstructures` | MinHash/LSH mining of shared DOM substructures. |
 | GET | `/labelStateClusters` | `buildStateClusters → getClustering → getClusterSnapshots` |
@@ -693,12 +693,12 @@ Sub-packages: `eventlabeling/` (`EventDescription`, `EventEncoder`, `LabelTrajec
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/snippet2xml.yaml` — `host`, `port` (8052), `apiPathPrefix`, `openAI` block with `makeSchema.samples` and prompt sub-blocks for `generateXMLSchema`, `generateXMLObject`, `generateXMLObjectWithoutSchema`, `pickResourceParameterValue`, `pickValue`, `pickParameterValue` |
 | **Registers** | `snippet2xml-service` |
-| **Consumes** | `sqlite-service` |
-| **Statics exported** | `snippet2XML`, `sqliteService` (both read by `guidance.GuidanceConnectionManager`) |
+| **Consumes** | `storage-service` |
+| **Statics exported** | `snippet2XML`, `storageService` (both read by `guidance.GuidanceConnectionManager`) |
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/schemas?schemaOnly=true` | The whole verticle in one endpoint: sample snippets per dynamic XPath → LLM-generate an XML **schema** per XPath → optionally generate a `SemanticObject` per snippet → persist both to SQLite. |
+| GET | `/api/schemas?schemaOnly=true` | The whole verticle in one endpoint: sample snippets per dynamic XPath → LLM-generate an XML **schema** per XPath → optionally generate a `SemanticObject` per snippet → persist both to storage. |
 
 Turning HTML snippets into typed `SemanticSchema` / `SemanticObject` records is what lets the
 guidance engine reason about *resources* ("the assignment named X") rather than raw XPaths.
@@ -712,8 +712,8 @@ guidance engine reason about *resources* ("the assignment named X") rather than 
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/dataentry2label.yaml` — `host`, `port` (8053), `apiPathPrefix`, `openAI` block including `standardizeDataEntryLabels` |
 | **Registers** | `dataentry2label-service` |
-| **Consumes** | `sqlite-service`, `elasticsearch-service` |
-| **Statics exported** | `sqliteService`, `elasticsearchService`, `dataEntry2LabelService` |
+| **Consumes** | `storage-service`, `elasticsearch-service` |
+| **Statics exported** | `storageService`, `elasticsearchService`, `dataEntry2LabelService` |
 | **Own Neo4j client** | ⚠️ Constructs `new Neo4JUtils("bolt://localhost:7687", "neo4j", "odobotdb")` with hard-coded credentials rather than reading config |
 
 | Method | Path | Purpose |
@@ -750,8 +750,8 @@ vocabulary but is otherwise a separate track from the Canvas work.
 |---|---|
 | **Base** | `HttpServiceVerticle` |
 | **Config** | `config/mind2web.yaml` — only `host`, `port` (8051), `apiPathPrefix` |
-| **Registers** | ⚠️ **`sqlite-service`** — a *second* registration on an address `LogPreprocessor` already owns (§7.1) |
-| **Statics exported** | `sqliteService`, package-private `neo4j` |
+| **Registers** | ⚠️ **`storage-service`** — a *second* registration on an address `LogPreprocessor` already owns (§7.1) |
+| **Statics exported** | `storageService`, package-private `neo4j` |
 | **Code deps** | `LogPreprocessor.graphDB`; own hard-coded `Neo4JUtils("bolt://localhost:7687", …)` |
 
 | Method | Path | Handler chain |
@@ -785,7 +785,7 @@ plan over an explicit model.
 | **Base** | `AbstractVerticle` |
 | **Config** | none — `0.0.0.0:8027`, prefix `/api/*` |
 | **Registers** | `tpg-service` |
-| **Consumes** | `elasticsearch-service`, `sqlite-service`, `domsequencing-service` |
+| **Consumes** | `elasticsearch-service`, `storage-service`, `domsequencing-service` |
 
 | Method | Path |
 |---|---|
@@ -800,14 +800,14 @@ hold the full GP implementation. Nothing outside `tpg` consumes `tpg-service`.
 
 ## 7. Cross-Cutting Concerns and Known Hazards
 
-### 7.1 Duplicate `sqlite-service` registration ⚠️
+### 7.1 Duplicate `storage-service` registration ⚠️
 
-Both `LogPreprocessor` and `Mind2WebService` call `SqliteService.create(...)` and register it at
-`SQLITE_SERVICE_ADDRESS`. In Vert.x, two consumers on one address means point-to-point sends are
+Both `LogPreprocessor` and `Mind2WebService` call `StorageService.create(...)` and register it at
+`STORAGE_SERVICE_ADDRESS`. In Vert.x, two consumers on one address means point-to-point sends are
 **round-robined between them**. With `Mind2Web: true` in `main.yaml`, roughly half of all SQLite
 service-proxy calls are served by the Mind2Web instance. Both instances point at the same
 `db/odobot.db` file, so this mostly works by accident — but it makes connection state, prepared
-statements, and any in-memory caching in `SqliteServiceImpl` nondeterministic. **Deploying
+statements, and any in-memory caching in `AbstractJdbcStorageService` nondeterministic. **Deploying
 Mind2Web and the Canvas pipeline together is not safe.**
 
 ### 7.2 Neo4j: one database, three access paths
@@ -847,7 +847,7 @@ hard-coded. The `*-example.yaml` files are the intended template.
 | `Constants.DEEP_SERVICE_HOST` | External "deep service" at `172.31.208.70:5000` (⚠️ used only by abandoned pipelines) |
 | `ModelConstructionVerticle` | Odo-LSH default `172.26.130.231:5000` (overridden by config) |
 | `LogPreprocessor`, `DataEntry2LabelVerticle`, `Mind2WebService` | `bolt://localhost:7687`, user `neo4j`, password `odobotdb` |
-| `LogPreprocessor` | SQLite at `jdbc:sqlite:db/odobot.db` |
+| `StorageConfig` | the `storage` block of `config/main.yaml`: SQLite `db/odobot.db` by default, or Postgres (`odobot-postgres:5432`) |
 
 ### 7.6 Dead or vestigial code
 
@@ -898,13 +898,13 @@ The Neo4j graph OdoBot plans over.
   `ApplicationLocationChangeNode`, `APINode`, `GraphQLNode`, `ResourceParameterNode`,
   `XpathAndBasePathNode`, and the `Collapsed*` variants of each.
 
-### `sqlite` — durable local store
-`SqliteService` (`@ProxyGen`, ~60 methods) over `db/odobot.db`: snippets, semantic
+### `storage` — durable store (SQLite or Postgres)
+`StorageService` (`@ProxyGen`, ~60 methods) over the odobot store, `db/odobot.db` or Postgres as `storage.backend` in `config/main.yaml` says (`SqliteStorageService` / `PostgresStorageService` over a shared `AbstractJdbcStorageService`): snippets, semantic
 schemas/objects, dynamic XPaths, DOM snapshots, data-entry info & annotations, training
 materials/exemplars, state samples, synthetic tasks, trajectory event descriptions and API
 calls, event↔node mappings, HTML attribute catalogues, normalized hrefs, Canvas tasks, logs.
-`SqliteVectorService` is a separate vector store (`readyVectorsForQuerying`, `topK`,
-`embedSyntheticTask(s)`) backing trajectory similarity search.
+`VectorService` is a separate vector store (`readyVectorsForQuerying`, `topK`,
+`embedSyntheticTask(s)`) backing trajectory similarity search: sqlite-vector (`SqliteVectorStore`) or pgvector (`PgVectorStore`).
 
 ### `elasticsearch` — event log store
 `ElasticsearchService` plus task implementations (`FetchAllTask`, `ProcessEventsTask`,
@@ -955,8 +955,8 @@ flowchart TB
     end
 
     subgraph STORES["Data stores"]
-        SQL[("SQLite<br/>db/odobot.db")]
-        VEC[("SQLite vector store")]
+        SQL[("odobot store<br/>SQLite or Postgres")]
+        VEC[("vector store<br/>sqlite-vector or pgvector")]
         ES[("Elasticsearch :9200")]
         MONGO[("MongoDB<br/>LogUI capture")]
     end
@@ -1004,9 +1004,9 @@ flowchart LR
     C -->|"LogPreprocessor<br/>/pipelines/minimal-v1/..."| D["Timelines &<br/>Semantic Traces"]
     D -->|"/construct/navmodel"| E["Neo4j<br/>navigation model"]
     E -->|"Extractor<br/>/computeDynamicXpaths"| F["Dynamic XPaths"]
-    F -->|"Extractor<br/>/extractSnippets"| G["HTML snippets<br/>→ SQLite"]
+    F -->|"Extractor<br/>/extractSnippets"| G["HTML snippets<br/>→ storage"]
     G -->|"Snippet2XML<br/>/schemas"| H["SemanticSchema<br/>SemanticObject"]
-    C -->|"ModelConstruction<br/>/loadDOMSnapshots"| I["DOM snapshots<br/>→ SQLite"]
+    C -->|"ModelConstruction<br/>/loadDOMSnapshots"| I["DOM snapshots<br/>→ storage"]
     I -->|"/mineCommonSubstructures<br/>(Odo-LSH)"| J["State / node clusters"]
     J -->|"/resolveClusteredNodes<br/>/labelStateClusters"| E
     D -->|"DataEntry2Label<br/>/processDataEntries → /generateLabels → /dedupeLabels"| K["Input parameter labels"]
@@ -1047,5 +1047,5 @@ flowchart LR
 | Change path search | `semanticflow/navmodel/NavPathsConstructor.java` (`constructV3`) |
 | Change what the model looks like | `semanticflow/navmodel/nodes/`, `Neo4JUtils`, `Collapse*` |
 | Change evaluation / experiments | `explorer/EvaluateTask.java`, `config/explorer.yaml` |
-| Add a persisted field | `sqlite/SqliteService.java` + `sqlite/impl/SqliteServiceImpl.java` |
+| Add a persisted field | `storage/StorageService.java` + `storage/impl/AbstractJdbcStorageService.java` (SQL that differs by backend: `SqliteStorageService` / `PostgresStorageService`) |
 | Add a new verticle | Extend `common/HttpServiceVerticle`, add a flag to `config/main.yaml`, deploy it in `MainVerticle.onStart()` |

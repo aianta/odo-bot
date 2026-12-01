@@ -3,8 +3,8 @@ package ca.ualberta.odobot.taskplanner;
 import ca.ualberta.odobot.guidance.instructions.GetUIControlState;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.VectorService;
 import ca.ualberta.odobot.taskplanner.impl.TaskPlannerServiceImpl;
 import io.vertx.codegen.annotations.ProxyGen;
 import io.vertx.core.Future;
@@ -39,8 +39,8 @@ public interface TaskPlannerService {
         }
     }
 
-    static TaskPlannerService create(Vertx vertx, JsonObject config, SqliteService sqliteService, SqliteVectorService vectorService, Neo4JUtils neo4j){
-        return new TaskPlannerServiceImpl( config, vertx, sqliteService, vectorService, neo4j, Strategy.OPENAI);
+    static TaskPlannerService create(Vertx vertx, JsonObject config, StorageService storageService, VectorService vectorService, Neo4JUtils neo4j){
+        return new TaskPlannerServiceImpl( config, vertx, storageService, vectorService, neo4j, Strategy.OPENAI);
     }
 
     static TaskPlannerService createProxy(Vertx vertx, String address){

@@ -8,7 +8,7 @@ description: Execute an OdoBot experiment (an experiment definition JSON sent to
 An **experiment** is one experiment definition JSON POSTed to an OdoBot instance at `POST /api/evaluate?agent=<agent>`:
 - The instance runs the definition's tasks one after another, or up to `maxConcurrentTasks` at a time. The request returns once the last task has finished.
 - Every artifact goes to `execution_events/<experimentId>/`.
-- One OdoBot instance runs **one experiment at a time**. To run experiments concurrently, use one instance per experiment. The [`odobot-instances`](../odobot-instances/SKILL.md) skill starts and manages those instances. This skill covers what to send them.
+- To run tasks concurrently, set `maxConcurrentTasks`: one OdoBot instance runs them side by side (see "Concurrent tasks" below). Separate OdoBot instances (the `odobot-instances` skill) are deprecated and not needed for concurrency.
 
 `example-experiment.json` (next to this file) is a working template. It holds one string-match task from each of four WebArena apps (shopping_admin, shopping, reddit, gitlab), run by the uncharted Qwen agent. Its app addresses are placeholders, which must be filled in for each environment (see below).
 
@@ -36,7 +36,7 @@ An **experiment** is one experiment definition JSON POSTed to an OdoBot instance
 | `webarenaEvaluation` | no | Scoring of WebArena tasks (tasks with a `webarena` block): `judge` (the LLM judge of fuzzy_match answers; unset keys take WebArena's settings, `gpt-4-1106-preview` on the OpenAI API, temperature 0, top_p 1, 768 max tokens; its key falls back to `OPENAI_API_KEY`), `accounts` (WebArena account overrides) and `pageSettleMs` (3000). Without a judge, tasks that need it score ERROR. |
 | `notes` | no | Copied into the experiment telemetry, e.g. the number of concurrent instances. |
 | `maxConcurrentTasks` | no (1) | How many of the definition's tasks run at the same time on this instance. Each concurrent task needs its own Firefox grid and environment, given in its `environment` object. |
-| `saveTrajectories` | no (false) | Save each task's trajectory to the dataset in OdoBot's `db/` folder: `db/trajectories.db` (both timelines' top-level entities, deduplicated page snapshots, each uncharted step's reasoning with its links to the entities it caused, the WebArena result) plus PNGs in `db/screenshots/`. A `503` means the trajectory store can't write (still starting, or another OdoBot holds the database). See `docs/capturing-trajectories-at-scale/index.html`. |
+| `saveTrajectories` | no (false) | Save each task's trajectory to OdoBot's trajectory store: `db/trajectories.db`, or Postgres with `storage.backend: postgres` in `config/main.yaml` (both timelines' top-level entities, deduplicated page snapshots, each uncharted step's reasoning with its links to the entities it caused, the WebArena result) plus PNGs in `db/screenshots/`. A `503` means the trajectory store can't write (still starting, Postgres unreachable, or, with sqlite, another OdoBot holds the database). See `docs/capturing-trajectories-at-scale/index.html`. |
 | `pathSelectionMode` | no | Charted agent only. |
 
 **Each entry in `tasks`** is `{ "<task field>": { ... } }`. The task field depends on the agent: `odoBotNL` for `agent=odoBotNL`, `uncharted` and `hybrid`, and `odoBot` for `agent=odoBot` (see README "Task Execution Modes"). Inside it:
@@ -62,7 +62,7 @@ Agents (the `agent=` query parameter):
 
 `example-experiment.json` only holds placeholders for the app addresses. Every address in a definition is seen **from inside the containers**, not from the host. For each environment:
 
-1. **Put the apps where the containers can reach them.** The OdoBot and Firefox containers live on `odobot-net`. An app started by its own compose project sits on another network, so attach it with `docker network connect odobot-net <container>` (`odobot-instances up -EnvContainers ...` does this). Then read its address:
+1. **Put the apps where the containers can reach them.** The OdoBot and Firefox containers live on `odobot-net`. An app started by its own compose project sits on another network, so attach it with `docker network connect odobot-net <container>`. Then read its address:
    ```powershell
    docker inspect <container> --format '{{(index .NetworkSettings.Networks "odobot-net").IPAddress}}'
    ```
@@ -73,67 +73,41 @@ Agents (the `agent=` query parameter):
 3. **Check where each app redirects.** Magento (shopping, shopping_admin) and GitLab redirect to their configured base or external URL. It must be the same address the browser uses, or the browser ends up on an unreachable host or on another environment's app. Open the start page in the instance's VNC before a long run. To fix Magento, run `php bin/magento setup:store-config:set --base-url=http://<ip>/` (and `--base-url-secure`) inside the container, then flush the cache.
 4. **Point the definition at its OdoBot instance.** Set `guidanceServiceHost` to `<OdoBot IP>:7080` and `firefoxDockerGridURL` to `http://<Firefox IP>:4444`.
    - The example's `172.23.0.4` and `172.23.0.3` match a single pair started by hand at those addresses.
-   - `odobot-instances submit` fills both in for each instance.
+   - With `maxConcurrentTasks` > 1, each task names its own Firefox grid in its `environment` object.
 5. **Point it at the model server and LogUI.**
    - **`llm.base_url`:** `host.docker.internal:<port>` reaches a server on the docker host. The example uses the local Qwen at `:8080`.
    - **`logUIHost`:** must be the host's address as seen from the containers. On this machine that's `172.26.128.1:8000`.
-6. **Pick a new `experimentId`**, and record anything that affects the results (instance count, model, environment) in `notes`.
+6. **Pick a new `experimentId`**, and record anything that affects the results (concurrency, model, environment) in `notes`.
 7. **Check the credentials.** Credentials match the stock WebArena images. Change them if an environment was set up with other accounts.
 8. **Reset app state if needed.** The example tasks only read, but WebArena tasks that change state need a freshly started environment for each run.
 
-## Running on one instance
+## Running
 
-Start an OdoBot + Firefox pair, either with `odobot-instances up -Count 1` or by hand with the flags in that skill's script. Then:
+Start the `odobot` container (see the webarena-scheduler skill for the `docker run` line) and a Firefox grid per
+concurrent task, then POST the definition to OdoBot's API port:
 
 ```powershell
-# With odobot-instances: fills in guidanceServiceHost, firefoxDockerGridURL and the experimentId suffix
-pwsh -File .claude/skills/odobot-instances/odobot-instances.ps1 -Action submit -Count 1 -Template my-experiment.json
-
-# Or POST directly to the instance's API port (9001 for odobot-instances instance 1, 8076 for the single `odobot` container)
-curl.exe -s -S -X POST "http://localhost:9001/api/evaluate?agent=uncharted" -H "Content-Type: application/json" --data-binary "@my-experiment.json" -w "\nHTTP %{http_code}\n"
+curl.exe -s -S -X POST "http://localhost:8076/api/evaluate?agent=uncharted" -H "Content-Type: application/json" --data-binary "@my-experiment.json" -w "\nHTTP %{http_code}\n"
 ```
 
-The request blocks until the experiment finishes. From a Claude Code session, run it in the background and wait for it to finish rather than polling. Watch progress over the instance's VNC (`http://localhost:<7910+i>`, password `secret`, with `headless: false`) or with `docker logs -f odobot-<i>`.
+The request blocks until the experiment finishes. From a Claude Code session, run it in the background and wait for it to finish rather than polling. Watch progress over the Firefox grid's VNC (password `secret`, with `headless: false`) or with `docker logs -f odobot`.
 
 `cascon-experiment.bat` is the Canvas pipeline. It resets the Canvas environment, rewrites addresses, scores and collects logs. Use it for Canvas experiments, not for WebArena definitions like the example.
 
-## Running on several instances, and concurrent experiments
+## Concurrent tasks
 
-One instance runs one experiment, so:
-- **Several experiments at once need one instance each.** Start them with `odobot-instances up -Count N`, or with `-Start` to add more next to running ones.
-- **Each experiment needs its own environment**, or at least its own app state, and its own `experimentId`.
+One OdoBot runs up to `maxConcurrentTasks` of a definition's tasks at the same time. Each task runs in a
+`TaskVerticle` of its own, with its own OdoX listener on a port the OS picks (OdoX gets the host of
+`guidanceServiceHost` with that port), its own `LlmCallScope`, and its own scoped planner and Snippet2XML.
 
-See the odobot-instances caveats: shared model server, mounts, resources, address planning.
-
-**The same definition on N instances,** e.g. repeats of the example against N environments:
-
-```powershell
-$s = '.claude/skills/odobot-instances/odobot-instances.ps1'
-pwsh -File $s -Action up -Count 2 -EnvContainers envA-shopping_admin-1,envB-shopping_admin-1
-pwsh -File $s -Action submit -Count 2 -Template my-experiment.json -EnvContainers envA-shopping_admin-1,envB-shopping_admin-1
-```
-
-Instance i runs `<experimentId>-<i>`. `submit` sends all N requests at once and waits for all of them.
-
-**Different definitions at once:** target each instance with `-Start <i> -Count 1`. Each `submit` blocks, so start them side by side, e.g. as background shell commands or separate terminals:
-
-```powershell
-pwsh -File $s -Action up -Count 2
-pwsh -File $s -Action submit -Start 1 -Count 1 -Template experiment-a.json   # runs as experiment-a-1 on instance 1
-pwsh -File $s -Action submit -Start 2 -Count 1 -Template experiment-b.json   # runs as experiment-b-2 on instance 2
-```
-
-**Multi-app definitions such as the example:** `submit` rewrites only the origin of `webAppURL`, but the example has one origin per app. So run `submit ... -PrepareOnly` and fill in each generated `instance-<i>.json` with that environment's app addresses (steps 1–3 above). Then POST each file to its instance's API port (`http://localhost:<9000+i>`) at the same time, for example:
-
-```powershell
-$jobs = 1..2 | ForEach-Object {
-    Start-Job -ArgumentList $_, "$runDir\instance-$_.json" -ScriptBlock {
-        param($i, $file)
-        curl.exe -s -S -X POST "http://localhost:$(9000 + $i)/api/evaluate?agent=uncharted" -H "Content-Type: application/json" --data-binary "@$file" -w "HTTP %{http_code}"
-    }
-}
-$jobs | Wait-Job | Receive-Job
-```
+What concurrent tasks still need:
+- **One Firefox grid each.** `selenium/standalone-firefox` runs one session at a time, so give each task its own
+  `environment.firefoxDockerGridURL`.
+- **One environment each**, or at least its own app state, named in each task's `environment` object (`startUrl`,
+  `targetHosts`, `sites`). OdoBot doesn't manage environments; whatever submits the request makes sure they are up.
+  The webarena-scheduler skill does both for WebArena tasks.
+- **Care with charted runs.** `NavPath.globalParameterMap` and `DijkstraCache` are still shared, process-wide state.
+  Run charted tasks one at a time until that has been checked.
 
 Run the experiments of a comparison at the **same concurrency level**. Concurrent agents share the model server, which inflates execution time.
 
@@ -145,7 +119,7 @@ Everything lands under `execution_events/<experimentId>/` (the `execution_events
 - **`<evalId>-webarena-eval.json`:** WebArena tasks only: the answer scored, each evaluator's score and duration, and per program_html target the URL, locator, value read off the page (and its SHA-256), required contents and result; the judge's messages and replies; the REST helper calls; and `droppedEvalEvents`, the OdoX events dropped while scoring (they never reach the event log).
 - **`results/<experimentId>-tokens.json`:** the experiment summary. It holds token stats and a `timing` section with per-phase stats, `inferenceShare`, slowest and fastest task, `byOutcome`, `wallClockMs` and `skippedTasks`, and for WebArena tasks a `webarena` section (PASS/FAIL/ERROR counts, `successRate` over evaluated tasks as WebArena counts it, `successRateSubmitted`, judge tokens).
 - **Uncharted runs:** also `<evalId>-qwen38-trajectory.jsonl` and `<evalId>-qwen38-messages-step-<n>.json`. A task's answer is recorded in its event log.
-- **With `saveTrajectories`:** the task's trajectory in `db/trajectories.db` and `db/screenshots/<experimentId>/<stem>/` (OdoBot's `db` mount, not `execution_events`). Each task stages its trajectory in `db/staging/` before it reports its outcome, and the store commits it in the background; `db/staging/` is empty once all commits are done. A rerun of the same `experimentId` replaces the earlier trajectories. Check with `GET /api/trajectories/status` (`staged`, `committed`, `lastError`). Don't open the live database from Windows during a run: `POST /api/trajectories/snapshot` writes a consistent copy to `db/trajectories-snapshot-<time>.db`. `POST /api/trajectories/import` commits leftover staging; `POST /api/trajectories/vacuum` compacts between runs. A task whose trajectory could not be staged has `harnessError: trajectory not staged: ...`.
+- **With `saveTrajectories`:** the task's trajectory in the trajectory store (`db/trajectories.db` or Postgres; `GET /api/trajectories/status` → `database`) and `db/screenshots/<experimentId>/<stem>/` (OdoBot's `db` mount, not `execution_events`). Each task stages its trajectory in `db/staging/` before it reports its outcome, and the store commits it in the background; `db/staging/` is empty once all commits are done. A rerun of the same `experimentId` replaces the earlier trajectories. Check with `GET /api/trajectories/status` (`staged`, `committed`, `lastError`). Don't open a live SQLite database from Windows during a run: `POST /api/trajectories/snapshot[?experimentId=<id>]` writes a consistent SQLite copy to `db/trajectories-snapshot-<time>.db` under either backend (`gradlew trajectorySnapshot` does the same with OdoBot stopped). `POST /api/trajectories/import` commits leftover staging; `POST /api/trajectories/vacuum` compacts between runs. A task whose trajectory could not be staged has `harnessError: trajectory not staged: ...`.
 - **With `evaluationDatasetPath`:** also `results/<id>-result.json` per task, `results/<experimentId>-results.json`, and Elasticsearch telemetry (`task_instance_results`, `experiment_results`).
 
 **Response codes:**

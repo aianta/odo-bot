@@ -1,6 +1,6 @@
-package ca.ualberta.odobot.sqlite;
+package ca.ualberta.odobot.storage;
 
-import ca.ualberta.odobot.sqlite.impl.DbLogEntry;
+import ca.ualberta.odobot.storage.impl.DbLogEntry;
 import io.vertx.core.Future;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVRecord;

@@ -4,8 +4,10 @@ Usage (from anywhere; stdlib only):
     python -I build_manifest.py <experiment name | run id> --out <dir> [--db <trajectories db copy>]
 
 Writes <out>/manifest.json (machine readable) and <out>/MANIFEST.md (for people), and leaves a copy of the trajectory
-database in <out> unless --db is given. The live db/trajectories.db is never opened: when the odobot container runs,
-OdoBot is asked for a snapshot (POST /api/trajectories/snapshot); otherwise the file is copied first.
+database in <out> unless --db is given. The live trajectory store is never opened: when the odobot container runs,
+OdoBot is asked for a snapshot of the run (POST /api/trajectories/snapshot?experimentId=<run id>). Otherwise, with
+storage.backend sqlite in config/main.yaml, db/trajectories.db is copied; with postgres, `gradlew trajectorySnapshot`
+writes the snapshot. Either way the result is a SQLite file of the trajectory schema.
 """
 import argparse
 import collections
@@ -17,6 +19,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -100,10 +103,42 @@ def event_counts(path):
     return dict(c)
 
 
-def get_db(out, db_arg):
+def storage_backend(odobot=ODOBOT):
+    """storage.backend of config/main.yaml: sqlite (the default) or postgres. Read without a YAML library."""
+    path = os.path.join(odobot, "config", "main.yaml")
+    if not os.path.exists(path):
+        return "sqlite"
+    in_storage = False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            text = line.split("#", 1)[0].rstrip()
+            if not text:
+                continue
+            if not line[0].isspace():
+                in_storage = text.strip() == "storage:"
+                continue
+            if in_storage:
+                m = re.match(r"^\s{1,4}backend:\s*[\"']?([A-Za-z]+)", text)
+                if m and len(line) - len(line.lstrip()) <= 4:
+                    return m.group(1).lower()
+    return "sqlite"
+
+
+def gradle_snapshot(dst, run_id):
+    """Snapshot the Postgres store with OdoBot's Gradle task, reaching the server on localhost."""
+    gradlew = os.path.join(ODOBOT, "gradlew.bat" if os.name == "nt" else "gradlew")
+    env = dict(os.environ)
+    env.setdefault("ODOBOT_PG_HOST", "localhost")
+    subprocess.run([gradlew, "-q", "trajectorySnapshot", f"--args={os.path.abspath(dst)} {run_id}"], cwd=ODOBOT, env=env,
+                   check=True, timeout=1800)
+    return dst
+
+
+def get_db(out, db_arg, run_id):
     if db_arg:
         return db_arg, "given"
     live = os.path.join(ODOBOT, "db", "trajectories.db")
+    backend = storage_backend()
     running = False
     try:
         running = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", "odobot"], capture_output=True,
@@ -112,12 +147,18 @@ def get_db(out, db_arg):
         pass
     if running:
         before = set(os.listdir(os.path.join(ODOBOT, "db")))
-        req = urllib.request.Request("http://localhost:8076/api/trajectories/snapshot", method="POST")
+        req = urllib.request.Request("http://localhost:8076/api/trajectories/snapshot?experimentId="
+                                     + urllib.parse.quote(run_id), method="POST")
         urllib.request.urlopen(req, timeout=300).read()
         new = [f for f in os.listdir(os.path.join(ODOBOT, "db")) if f.startswith("trajectories-snapshot") and f not in before]
         if new:
             return os.path.join(ODOBOT, "db", max(new)), "snapshot via OdoBot API (odobot was running)"
     dst = os.path.join(out, "trajectories-copy.db")
+    if backend == "postgres":
+        # There is no live file under Postgres (a db/trajectories.db left from before the switch is stale).
+        if os.path.exists(dst):
+            os.remove(dst)
+        return gradle_snapshot(dst, run_id), "snapshot of the postgres store via gradlew trajectorySnapshot (odobot not running)"
     shutil.copyfile(live, dst)
     return dst, "copy of db/trajectories.db (odobot not running)"
 
@@ -191,7 +232,9 @@ def main():
          "locations": {"scheduler_run_dir": run_dir, "experiment_definition": exp_def if os.path.exists(exp_def) else None,
                        "plan": os.path.join(a.sched, "plans", f"{name}.plan.json"),
                        "execution_events": ev_dir, "screenshots": shot_dir,
-                       "trajectory_db_live": os.path.join(a.odobot, "db", "trajectories.db")}}
+                       "trajectory_db_live": (os.path.join(a.odobot, "db", "trajectories.db")
+                                              if storage_backend(a.odobot) != "postgres"
+                                              else "postgres (storage block of config/main.yaml)")}}
 
     # --- scheduler side
     run_files = files_of(run_dir)
@@ -256,7 +299,7 @@ def main():
                         "by_kind": dict(sum(shots.values(), collections.Counter()))}
 
     # --- trajectory db
-    db, how = get_db(a.out, a.db)
+    db, how = get_db(a.out, a.db, run_id)
     m["trajectory_db"], rows = db_section(db, run_id)
     m["trajectory_db"]["read_from"] = db
     m["trajectory_db"]["read_how"] = how

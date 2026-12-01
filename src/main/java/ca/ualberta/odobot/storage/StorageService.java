@@ -1,10 +1,12 @@
-package ca.ualberta.odobot.sqlite;
+package ca.ualberta.odobot.storage;
 
 import ca.ualberta.odobot.snippet2xml.SemanticObject;
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
 import ca.ualberta.odobot.snippets.Snippet;
-import ca.ualberta.odobot.sqlite.impl.SqliteServiceImpl;
+import ca.ualberta.odobot.storage.impl.PostgresStorageService;
+import ca.ualberta.odobot.storage.impl.SqliteStorageService;
 import ca.ualberta.odobot.taskgenerator.canvas.CanvasTask;
+import io.vertx.codegen.annotations.GenIgnore;
 import io.vertx.codegen.annotations.ProxyGen;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
@@ -15,15 +17,28 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * OdoBot's store of mined and generated data (snippets, schemas, data entries, the nav model's event index, synthetic
+ * tasks, ...), whichever database holds it. Services reach it over the event bus at
+ * {@link ca.ualberta.odobot.logpreprocessor.Constants#STORAGE_SERVICE_ADDRESS}.
+ */
 @ProxyGen
-public interface SqliteService {
+public interface StorageService {
 
-    static SqliteService create(Vertx vertx){
-        return new SqliteServiceImpl(vertx);
+    /**
+     * @return the odobot store of the configured backend, see {@link StorageConfig#current()}.
+     */
+    static StorageService create(Vertx vertx){
+        return create(vertx, StorageConfig.current());
     }
 
-    static SqliteService createProxy(Vertx vertx, String address){
-        return new SqliteServiceVertxEBProxy(vertx, address);
+    @GenIgnore
+    static StorageService create(Vertx vertx, StorageConfig config){
+        return config.isPostgres() ? new PostgresStorageService(vertx, config) : new SqliteStorageService(vertx, config);
+    }
+
+    static StorageService createProxy(Vertx vertx, String address){
+        return new StorageServiceVertxEBProxy(vertx, address);
     }
 
     Future<Set<String>> getModelNodeIdsForTrajectory(String trajectoryId);
@@ -169,7 +184,7 @@ public interface SqliteService {
     Future<Void> saveHTMLAttribute(String tag, String attribute, String value);
 
     /**
-     * Returns the list of {@link ca.ualberta.odobot.sqlite.impl.TrainingExemplar} in json form
+     * Returns the list of {@link ca.ualberta.odobot.storage.impl.TrainingExemplar} in json form
      * that belong to the training dataset with the specified name.
      *
      * Dataset names should be defined during log preprocessing.

@@ -1,8 +1,9 @@
-package ca.ualberta.odobot.sqlite.impl;
+package ca.ualberta.odobot.storage.impl;
 
 import ca.ualberta.odobot.common.LlmCallType;
 import ca.ualberta.odobot.guidance.TokenUsageRecord;
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.StorageConfig;
+import ca.ualberta.odobot.storage.VectorService;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.models.embeddings.CreateEmbeddingResponse;
@@ -15,18 +16,31 @@ import io.vertx.core.json.JsonObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.List;
 
-import java.nio.ByteBuffer;
-import java.sql.*;
-import java.util.*;
+/**
+ * The synthetic-task vectors: embeddings of synthetic tasks from OpenAI, and the nearest of them to a query. Embedding
+ * and its token accounting are the same for every backend; {@link SqliteVectorStore} and {@link PgVectorStore} store
+ * and search the vectors.
+ *
+ * <p>The vector configuration ({@code vectorConfig} in model-construction.yaml) holds {@code secretKey},
+ * {@code embeddingModel}, {@code dimensions}, {@code distance}, {@code type} and {@code syntheticTaskVectorTable}. Where
+ * the vectors are stored comes from {@link StorageConfig}.</p>
+ */
+public abstract class AbstractVectorService implements VectorService {
 
-public class SqliteVectorServiceImpl  implements SqliteVectorService {
+    private static final Logger log = LoggerFactory.getLogger(AbstractVectorService.class);
 
-    private static final Logger log = LoggerFactory.getLogger(SqliteVectorServiceImpl.class);
+    /**
+     * The one connection the vectors are stored and searched through. Only used one job at a time, see {@link #query}.
+     */
+    protected Connection connection;
 
-    private Connection connection;
+    protected final JsonObject config;
 
-    private JsonObject config;
+    protected final StorageConfig storage;
 
     private OpenAIClient openAIClient;
 
@@ -35,18 +49,15 @@ public class SqliteVectorServiceImpl  implements SqliteVectorService {
      */
     private final Vertx vertx;
 
-    public SqliteVectorServiceImpl(JsonObject config) {
-        this(null, config);
-    }
-
-    public SqliteVectorServiceImpl(Vertx vertx, JsonObject config) {
+    protected AbstractVectorService(Vertx vertx, JsonObject config, StorageConfig storage) {
         this.vertx = vertx;
         this.config = config;
+        this.storage = storage;
         init();
     }
 
     private void init() {
-        log.info("Initializing SqliteVectorServiceImpl...");
+        log.info("Initializing {} on {}...", getClass().getSimpleName(), storage.describe());
 
         log.info("Setting up openAI client...");
         //Setup the OpenAI client for generating vector embeddings.
@@ -54,62 +65,72 @@ public class SqliteVectorServiceImpl  implements SqliteVectorService {
                 .apiKey(this.config.getString("secretKey"))
                 .build();
 
-        //Setup SQLite with the vector extension.
         try {
-            Properties props = new Properties();
-            props.setProperty("enable_load_extension", "true");
+            connection = openConnection();
 
-            log.info("Establishing connection to SQLite database at {}...", config.getString("databasePath"));
-            connection = DriverManager.getConnection("jdbc:sqlite:" + config.getString("databasePath"), props);
+            log.info("Creating {} table if not exists...", table());
+            createTable();
 
-            log.info("Loading SQLite vector extension from {}...", config.getString("extensionPath"));
-            connection.createStatement().execute("SELECT load_extension('%s')".formatted(config.getString("extensionPath")));
-
-            log.info("Creating {} table if not exists...", config.getString("syntheticTaskVectorTable"));
-            createSyntheticTaskVectorTable();
-
+            //As before the split: a failure here (e.g. sqlite-vector on an empty table) is logged, not fatal.
             log.info("Preparing any existing vectors for querying...");
             readyVectorsForQuerying();
         } catch (SQLException e) {
             log.error(e.getMessage(), e);
             throw new RuntimeException(e);
         }
-
     }
 
+    // ---------------------------------------------------------------- what differs between backends
+
+    /**
+     * @return a connection to the database the vectors are kept in, ready to store and search them.
+     */
+    protected abstract Connection openConnection() throws SQLException;
+
+    /**
+     * Create the vector table, {@code (trajectory_id, embedding)}, if it does not exist.
+     */
+    protected abstract void createTable() throws SQLException;
+
+    /**
+     * Get the stored vectors ready to be searched, e.g. build an index.
+     */
+    protected abstract void prepareForQuerying() throws SQLException;
+
+    /**
+     * Store one synthetic task's embedding.
+     */
+    protected abstract void insert(String trajectoryId, List<Float> embedding) throws SQLException;
+
+    /**
+     * @return the k stored vectors nearest the query, nearest first, as {@code {trajectoryId, distance}}.
+     */
+    protected abstract List<JsonObject> nearest(int k, List<Float> query) throws SQLException;
+
+    protected String table() {
+        return config.getString("syntheticTaskVectorTable");
+    }
+
+    /**
+     * @return the vector as a JSON array, {@code [0.1,0.2,...]}, which both backends parse.
+     */
+    protected static String vectorText(List<Float> vector) {
+        return vector.stream().collect(JsonArray::new, JsonArray::add, JsonArray::addAll).encode();
+    }
+
+    // ---------------------------------------------------------------- the service
+
     public Future<Void> embedSyntheticTasks(JsonObject tasks) {
-
-
-        //new EmbeddingsOptions()
-
         return Future.succeededFuture();
     }
 
-
     public Future<Void> readyVectorsForQuerying() {
-        try(Statement statement = connection.createStatement()){
-            //Following directions from https://github.com/sqliteai/sqlite-vector
-
-            //Initialize the vectors
-            statement.executeQuery("SELECT vector_init('%s', 'embedding', 'type=%s,dimension=%s,distance=%s')".formatted(
-                    config.getString("syntheticTaskVectorTable"),
-                    config.getString("type"),
-                    config.getInteger("dimensions").toString(),
-                    config.getString("distance")
-                    ));
-
-            //Quantize the vectors
-            statement.executeQuery("SELECT vector_quantize('%s', 'embedding')".formatted(config.getString("syntheticTaskVectorTable")));
-
-            //Load quantized version into memory
-            statement.executeQuery("SELECT vector_quantize_preload('%s', 'embedding')".formatted(config.getString("syntheticTaskVectorTable")));
-
-
+        try {
+            prepareForQuerying();
         } catch (SQLException e) {
             log.error(e.getMessage(), e);
             return Future.failedFuture(e);
         }
-
         return Future.succeededFuture();
     }
 
@@ -155,43 +176,14 @@ public class SqliteVectorServiceImpl  implements SqliteVectorService {
 
     private Future<List<JsonObject>> topK(int k, CreateEmbeddingResponse embeddings){
         Embedding item = embeddings.data().get(0);
-
-        ByteBuffer byteBuffer = ByteBuffer.allocate(item.embedding().size()*4);
-        for(Float f: item.embedding()){
-            byteBuffer.putFloat(f);
-        }
-        byte[] queryVector = byteBuffer.array();
-
-        String sql = """
-                    SELECT e.trajectory_id, v.distance FROM %s AS e
-                    JOIN vector_quantize_scan('%s','embedding', vector_as_f32(?), ?) AS v
-                    ON e.rowid = v.rowid;
-                    """.formatted(config.getString("syntheticTaskVectorTable"), config.getString("syntheticTaskVectorTable"));
-        log.info("{}", sql);
-        try(PreparedStatement stmt = connection.prepareStatement(sql);){
-            stmt.setString(1, item.embedding().stream().collect(JsonArray::new, JsonArray::add, JsonArray::addAll ).encode());
-            stmt.setInt(2, k);
-
-            ResultSet rs = stmt.executeQuery();
-
-            List<JsonObject> topKTrajectories = new ArrayList<>();
-            while (rs.next()){
-                topKTrajectories.add(
-                        new JsonObject()
-                                .put("trajectoryId", rs.getString("trajectory_id"))
-                                .put("distance", rs.getFloat("distance")));
-
-                log.info("trajectory: {} distance: {}", rs.getString("trajectory_id"), rs.getString("distance"));
-            }
-
+        try {
+            List<JsonObject> topKTrajectories = nearest(k, item.embedding());
+            topKTrajectories.forEach(t->log.info("trajectory: {} distance: {}", t.getString("trajectoryId"), t.getValue("distance")));
             return Future.succeededFuture(topKTrajectories);
-
-
         }catch (SQLException e){
             log.error(e.getMessage(),e);
             return Future.failedFuture(e);
         }
-
     }
 
     public Future<Void> embedSyntheticTask(String trajectoryId, String task) {
@@ -202,19 +194,8 @@ public class SqliteVectorServiceImpl  implements SqliteVectorService {
         for (Embedding item : embeddings.data()) {
             log.info("Embedding vector of length: {}", item.embedding().size());
             log.info("Got embedding: {}", item.embedding().subList(0,10));
-            var byteBuffer = ByteBuffer.allocate(item.embedding().size()*4);
-            for (float f :item.embedding()){
-                byteBuffer.putFloat(f);
-            }
-            byte [] vector = byteBuffer.array();
-            try(Statement stmt = connection.createStatement()){
-                String sql = """
-                        INSERT INTO %s (trajectory_id, embedding) VALUES (?, vector_as_f32(?));
-                        """.formatted(config.getString("syntheticTaskVectorTable"));
-                var ps = connection.prepareStatement(sql);
-                ps.setString(1, trajectoryId);
-                ps.setString(2, item.embedding().stream().collect(JsonArray::new, JsonArray::add, JsonArray::addAll ).encode());
-                ps.execute();
+            try{
+                insert(trajectoryId, item.embedding());
             }catch (SQLException e){
                 log.error(e.getMessage(), e);
                 return Future.failedFuture(e);
@@ -254,23 +235,5 @@ public class SqliteVectorServiceImpl  implements SqliteVectorService {
             TokenUsageRecord.report(callType, response.usage().promptTokens(), 0, response.usage().totalTokens());
         }
         return response;
-    }
-
-    private void createSyntheticTaskVectorTable() {
-        String sql = """
-                CREATE TABLE IF NOT EXISTS %s (
-                    trajectory_id TEXT PRIMARY KEY,
-                    embedding BLOB
-                );
-                """.formatted(config.getString("syntheticTaskVectorTable"));
-
-        try (Statement stmt = connection.createStatement()) {
-            stmt.execute(sql);
-        } catch (SQLException e) {
-            log.error(e.getMessage(), e);
-            throw new RuntimeException(e);
-        }
-
-
     }
 }

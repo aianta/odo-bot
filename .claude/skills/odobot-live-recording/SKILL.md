@@ -92,7 +92,8 @@ curl -s -X POST http://localhost:8076/api/debug/record -H 'content-type: applica
   receives recorded events, and the first event creates one if none is active. Click a cell for its row, screenshot
   (element outlined), crop, page snapshot and notes. ✂ Cut, then click the entity that ends the first half. Start /
   Stop recording toggles OdoX's transmission (each start sends a fresh START_TRANSMISSION Observation).
-- **Import:** OdoBot's dataset (read through a snapshot the trajectory store writes, never the live db) or an
+- **Import:** OdoBot's dataset (read through a SQLite snapshot of the trajectory store, `db/trajectories.db` or
+  Postgres, never the live store; without the Explorer the Debugger snapshots the configured backend itself) or an
   uploaded `.zip`/`.db`; imported timelines are copies.
 - **Download:** a zip laid out like `db/` (`trajectories.db` of schema 3, `screenshots/`, `timelines.json`), readable
   with the load-odobot-results skill.

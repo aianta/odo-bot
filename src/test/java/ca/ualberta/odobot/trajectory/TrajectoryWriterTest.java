@@ -78,11 +78,15 @@ public class TrajectoryWriterTest {
     }
 
     public static TrajectoryWriter.TaskRun run(String evalId) {
+        return run("exp-1", evalId);
+    }
+
+    public static TrajectoryWriter.TaskRun run(String experimentId, String evalId) {
         JsonObject task = new JsonObject().put("id", "0b1c").put("_evalId", evalId).put("task", "Rename the shirt")
                 .put("environment", new JsonObject().put("auth", new JsonObject().put("sites", new JsonObject()
                         .put("shopping_admin", new JsonObject().put("password", "admin1234")
                                 .put("storageState", new JsonObject().put("cookies", new JsonArray().add("secret")))))));
-        return new TrajectoryWriter.TaskRun("exp-1", evalId, task, "UNCHARTED", "ODO_BOT_NL", "qwen/qwen3.8-27b",
+        return new TrajectoryWriter.TaskRun(experimentId, evalId, task, "UNCHARTED", "ODO_BOT_NL", "qwen/qwen3.8-27b",
                 new JsonObject().put("llm", new JsonObject().put("model", "qwen/qwen3.8-27b")), true, "abc123", "0.1+deadbeef",
                 1_000, 6_000L, "completed", null, BASE_URI, "Shirt", false, 7,
                 new JsonObject().put("result", "PASS").put("score", 1.0),

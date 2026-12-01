@@ -12,7 +12,7 @@ import ca.ualberta.odobot.semanticflow.navmodel.NavPath;
 import ca.ualberta.odobot.semanticflow.navmodel.NavPathsConstructor;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 import ca.ualberta.odobot.snippet2xml.Snippet2XMLService;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import ca.ualberta.odobot.taskplanner.TaskPlannerService;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonArray;
@@ -78,8 +78,8 @@ public class ChartedAgent extends AbstractAgent{
         }
 
         @Override
-        public SqliteService sqlite() {
-            return sqlite;
+        public StorageService storage() {
+            return storage;
         }
 
         @Override
@@ -1229,7 +1229,7 @@ public class ChartedAgent extends AbstractAgent{
             //In heuristic mode, the path whose nodes most overlap with the selected similar task is used. In case of ties the first entry is chosen.
             case HEURISTIC:
                 //First, compute how many vertices the selected high-level trajectory covers from the given paths, and include this information in the path selection context.
-                return sqlite.getModelNodeIdsForTrajectory(request.getSimilarTaskId())
+                return storage.getModelNodeIdsForTrajectory(request.getSimilarTaskId())
                         .onFailure(err->log.error(err.getMessage(), err))
                         .compose(nodeIdsForTrajectory->{
                             LinkedHashMap<NavPath, Long> pathCoverageMap =
@@ -1245,8 +1245,8 @@ public class ChartedAgent extends AbstractAgent{
             case HYBRID:
                 //Compute the coverage map for the chosen similar task, and include that information when asking the LLM to select the path.
                 return Future.all(
-                        sqlite.getModelNodeIdsForTrajectory(request.getSimilarTaskId()),
-                        sqlite.getTaskDescription(request.getSimilarTaskId())
+                        storage.getModelNodeIdsForTrajectory(request.getSimilarTaskId()),
+                        storage.getTaskDescription(request.getSimilarTaskId())
                 )
                         .onFailure(err->log.error(err.getMessage(), err))
                         .compose(compositeFuture->{

@@ -20,7 +20,7 @@ Every `nodeId` / `containerNodeId` is an `id` in the node-links file.
 python -I .claude/skills/export-mined-dom-snapshot-with-common-sub-structure-containers/export_snapshot.py <snapshot-id> <out-dir> [--db <path>] [--clustering <id>] [--odobot <odo-bot root>]
 ```
 
-Ask the user for the output folder if they have not given one. `--db` defaults to `db/odobot.db` (the root `odobot.db` is a near-empty stub). The db is opened read-only.
+Ask the user for the output folder if they have not given one. The rows come from OdoBot's store as `storage.backend` in `config/main.yaml` says: `db/odobot.db` (sqlite; the root `odobot.db` is a near-empty stub), or Postgres, read with `psycopg` (`pip install "psycopg[binary]"` if the script asks; the host `odobot-postgres` is reached as localhost, `ODOBOT_PG_HOST` overrides). `--db <file>` always reads that SQLite file. Either is opened read-only. The SQL below runs on both.
 
 ## How the ids are kept consistent
 

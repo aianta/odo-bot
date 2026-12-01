@@ -58,7 +58,7 @@ odobot:
       provider: {only: [<providers that passed probe-reasoning>], allow_fallbacks: false, require_parameters: true}
   require_full_reasoning: true   # per task: a step whose reasoning doesn't come back in full is retried, then fails the task
   extra:                         # merged into each evaluate request
-    saveTrajectories: true       # trajectory dataset in odo-bot/db/trajectories.db + db/screenshots/
+    saveTrajectories: true       # trajectory store (odo-bot/db/trajectories.db or Postgres) + db/screenshots/
   evaluation:
     enabled: true
     judge:                       # fuzzy_match judge (118 tasks); unset keys = WebArena's gpt-4-1106-preview settings
@@ -154,14 +154,17 @@ GitLab stacks take ~7 min to start; the first tasks wait for their stack.
   succeeded (`auth.sites.*.status == "ok"`, a failed login is classed `setup_env` and retried once).
 - **Parity spot-check** (optional, before the stacks are torn down): `odo-bot/scripts/webarena-parity/rescore.py`
   re-scores the eval files with WebArena's own evaluators.
-- **Trajectories** (with `odobot.extra.saveTrajectories: true`): one row per task in `odo-bot/db/trajectories.db`
+- **Trajectories** (with `odobot.extra.saveTrajectories: true`): one row per task in OdoBot's trajectory store
+  (`odo-bot/db/trajectories.db`, or Postgres with `storage.backend: postgres` in `config/main.yaml`; the status's
+  `database` says which)
   (`eval_result`, `score`, `success`, the task definition without session cookies), both timelines' top-level
   entities, each step's `reasoning` and `provider`, and `step_entity_links` (`seq_window`, `spatial`); screenshots and
   crops in `odo-bot/db/screenshots/<run-id>/`. The `interaction_thoughts` view gives the thought behind each click or
   data entry. After a run, check `curl -s localhost:8076/api/trajectories/status` (`staged` should be 0, `lastError`
-  null) and `SELECT COUNT(*) FROM agent_steps WHERE reasoning = ''` (should be 0 with full reasoning). **Never open the
-  live `trajectories.db` from Windows while OdoBot runs** (bind-mount locking is unreliable and a reader can roll back
-  the writer's journal): `curl -s -X POST localhost:8076/api/trajectories/snapshot` writes a copy to read.
+  null) and `SELECT COUNT(*) FROM agent_steps WHERE reasoning = ''` (should be 0 with full reasoning). Read a
+  snapshot, not the live store: `curl -s -X POST "localhost:8076/api/trajectories/snapshot?experimentId=<run id>"`
+  writes a SQLite copy to `db/` (drop `experimentId` for everything). **Never open a live SQLite `trajectories.db`
+  from Windows while OdoBot runs** (bind-mount locking is unreliable and a reader can roll back the writer's journal).
   A task whose trajectory could not be staged shows `harnessError: trajectory not staged: ...` in its tokens file.
   The ledger records `trajectory_staged` per task. At the end of the run, the scheduler waits up to
   `odobot.trajectory_commit_wait_s` (300) for OdoBot to commit them, then records `trajectory_committed` or

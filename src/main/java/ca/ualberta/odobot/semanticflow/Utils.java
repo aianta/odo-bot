@@ -2,7 +2,7 @@ package ca.ualberta.odobot.semanticflow;
 
 import ca.ualberta.odobot.semanticflow.model.NetworkEvent;
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import edu.stanford.nlp.ling.CoreAnnotations;
 import edu.stanford.nlp.ling.CoreLabel;
 import edu.stanford.nlp.pipeline.Annotation;
@@ -76,7 +76,7 @@ public class Utils {
     };
 
     /**
-     * Utility method that converts output from {@link SqliteService#getSemanticSchemasWithSourceNodeIds()} into a Map.
+     * Utility method that converts output from {@link StorageService#getSemanticSchemasWithSourceNodeIds()} into a Map.
      * @param input
      * @return
      */

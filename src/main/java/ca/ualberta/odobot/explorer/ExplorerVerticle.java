@@ -10,7 +10,7 @@ import ca.ualberta.odobot.task.TaskSettings;
 import ca.ualberta.odobot.task.TaskVerticle;
 import ca.ualberta.odobot.trajectory.TrajectoryStore;
 import ca.ualberta.odobot.telemetry.TelemetryService;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import ca.ualberta.odobot.telemetry.TelemetryVerticle;
 import ca.ualberta.odobot.telemetry.model.ExperimentResults;
 import io.reactivex.rxjava3.core.Completable;
@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_SERVICE_ADDRESS;
+import static ca.ualberta.odobot.logpreprocessor.Constants.STORAGE_SERVICE_ADDRESS;
 import static ca.ualberta.odobot.logpreprocessor.Constants.TELEMETRY_SERVICE_ADDRESS;
 
 /**
@@ -60,7 +60,7 @@ public class ExplorerVerticle extends HttpServiceVerticle {
 
     private static final Logger log = LoggerFactory.getLogger(ExplorerVerticle.class);
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
 
     /**
      * config/guidance.yaml, which names the keystore of the tasks' OdoX listeners. Null until it has loaded.
@@ -90,8 +90,8 @@ public class ExplorerVerticle extends HttpServiceVerticle {
                 Files.createDirectories(Path.of(_config.getString("outputArtifactsFolder")));
             }
 
-            //Init proxy to sqlite service
-            sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+            //Init proxy to the storage service
+            storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
 
             //Each task verticle listens for its OdoX with the guidance service's TLS settings.
             ConfigRetriever.create(vertx.getDelegate(), new ConfigRetrieverOptions().addStore(new ConfigStoreOptions()
@@ -128,14 +128,15 @@ public class ExplorerVerticle extends HttpServiceVerticle {
             api.route(HttpMethod.GET, "/debug/record").handler(rc->RecordingRequests.current(rc.getDelegate()));
             api.route(HttpMethod.DELETE, "/debug/record/:sessionId").handler(rc->RecordingRequests.end(rc.getDelegate(), vertx.getDelegate()));
 
-            //The trajectory database, db/trajectories.db. Whatever an earlier run left staged is committed now.
-            TrajectoryStore.init(vertx.getDelegate(), Path.of("db"))
+            //The live trajectory store (storage block of main.yaml). Whatever an earlier run left staged is committed now.
+            TrajectoryStore.init(vertx.getDelegate())
                     .onSuccess(store->log.info("Trajectory store ready: {}", store.status().encode()))
                     .onFailure(err->log.error("Trajectories can't be saved: {}", err.getMessage()));
             api.route(HttpMethod.GET, "/trajectories/status").handler(rc->rc.getDelegate().response()
                     .putHeader("content-type", "application/json")
                     .end(TrajectoryStore.get().status(rc.request().getParam("experimentId")).encodePrettily()));
-            api.route(HttpMethod.POST, "/trajectories/snapshot").handler(rc->TrajectoryStore.get().snapshot()
+            //?experimentId= snapshots one experiment only.
+            api.route(HttpMethod.POST, "/trajectories/snapshot").handler(rc->TrajectoryStore.get().snapshot(rc.request().getParam("experimentId"))
                     .onSuccess(path->rc.getDelegate().response().putHeader("content-type", "application/json")
                             .end(new JsonObject().put("snapshot", path).encode()))
                     .onFailure(err->rc.getDelegate().response().setStatusCode(500).end(err.getMessage())));

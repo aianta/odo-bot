@@ -16,11 +16,15 @@ import ca.ualberta.odobot.taskplanner.TaskPlannerVerticle;
 import ca.ualberta.odobot.telemetry.TelemetryVerticle;
 import ca.ualberta.odobot.tpg.TPGVerticle;
 import ca.ualberta.odobot.web.OdoSightSupport;
+import ca.ualberta.odobot.storage.StorageConfig;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.DeploymentOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.concurrent.TimeUnit;
 
 public class MainVerticle extends ConfigurableVerticle {
@@ -51,6 +55,55 @@ public class MainVerticle extends ConfigurableVerticle {
         if(_config.containsKey("elasticsearchHost")){
             ELASTICSEARCH_HOST = _config.getString("elasticsearchHost");
         }
+
+        //Storage first: every service below reads it. With postgres the server must be reachable, there is no fallback.
+        StorageConfig storage;
+        try{
+            storage = StorageConfig.from(_config.getJsonObject("storage"));
+        }catch (IllegalArgumentException e){
+            log.error("Invalid storage configuration in {}: {}", configFilePath(), e.getMessage());
+            stop(1);
+            return Completable.complete();
+        }
+        StorageConfig.init(storage);
+        log.info("Storage: {}", storage);
+
+        if(storage.isPostgres()){
+            vertx.getDelegate().<Void>executeBlocking(()->{
+                checkPostgres(storage);
+                return null;
+            }, false)
+                    .onSuccess(v->deployServices())
+                    .onFailure(err->{
+                        log.error("Postgres at {} unreachable: {}. OdoBot is stopping; it does not fall back to SQLite.", storage.describe(), err.getMessage());
+                        stop(1);
+                    });
+        }else{
+            deployServices();
+        }
+
+        return Completable.complete();
+    }
+
+    /**
+     * Connect to the configured Postgres database and make sure it has pgvector.
+     */
+    private static void checkPostgres(StorageConfig storage) throws SQLException {
+        try(Connection connection = storage.openConnection(); Statement statement = connection.createStatement()){
+            statement.execute("SELECT 1");
+            try{
+                statement.execute("CREATE EXTENSION IF NOT EXISTS vector");
+            }catch (SQLException e){
+                throw new SQLException("the pgvector extension is not available (" + e.getMessage() + "); build the server with scripts/postgres-pgvector", e);
+            }
+        }
+    }
+
+    private void stop(int status){
+        vertx.getDelegate().close().onComplete(r->System.exit(status));
+    }
+
+    private void deployServices(){
 
         if(_config.getBoolean("LogPreProcessor")){
             LogPreprocessor logPreprocessor = new LogPreprocessor();
@@ -143,6 +196,5 @@ public class MainVerticle extends ConfigurableVerticle {
         }
 
         TokenUsageRecord.active = new TokenUsageRecord();
-        return Completable.complete();
     }
 }

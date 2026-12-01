@@ -36,7 +36,7 @@ public class MinimalPipeline extends SimplePreprocessingPipeline{
     public Future<Timeline> makeTimeline(String flightName, List<JsonObject> events){
         log.info("{} events in trajectory {}", events.size(), flightName);
 
-        SemanticSequencer sequencer = new SemanticSequencer(sqliteService);
+        SemanticSequencer sequencer = new SemanticSequencer(storageService);
 
 
         //Timeline data structure construction
@@ -224,17 +224,17 @@ public class MinimalPipeline extends SimplePreprocessingPipeline{
 
                 int eventIndex = it.previousIndex();
                 String eventId = timeline.getId().toString() + "#" + eventIndex;
-                sqliteService.saveEventNodeMapping(eventId, a.getId().toString(), eventIndex, timeline.getId().toString());
+                storageService.saveEventNodeMapping(eventId, a.getId().toString(), eventIndex, timeline.getId().toString());
             }
 
             //Save the mapping of the last event in the trajectory.
             int eventIndex = it.previousIndex();
             String eventId = timeline.getId().toString() + "#" + eventIndex;
-            sqliteService.saveEventNodeMapping(eventId, a.getId().toString(), eventIndex, timeline.getId().toString());
+            storageService.saveEventNodeMapping(eventId, a.getId().toString(), eventIndex, timeline.getId().toString());
 
             int lastEventIndex = successorIt.previousIndex();
             String lastEventId = timeline.getId().toString() + "#" + lastEventIndex;
-            sqliteService.saveEventNodeMapping(lastEventId, b.getId().toString(), lastEventIndex, timeline.getId().toString());
+            storageService.saveEventNodeMapping(lastEventId, b.getId().toString(), lastEventIndex, timeline.getId().toString());
         }else{
             throw new RuntimeException("Timeline size is too small! Timeline: %s".formatted(timeline.size()));
         }

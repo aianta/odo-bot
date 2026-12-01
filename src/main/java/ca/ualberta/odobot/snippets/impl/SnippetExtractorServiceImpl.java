@@ -3,7 +3,7 @@ package ca.ualberta.odobot.snippets.impl;
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
 import ca.ualberta.odobot.snippets.Extractor;
 import ca.ualberta.odobot.snippets.SnippetExtractorService;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
@@ -19,15 +19,15 @@ public class SnippetExtractorServiceImpl implements SnippetExtractorService {
 
     private static final Logger log = LoggerFactory.getLogger(SnippetExtractorServiceImpl.class);
 
-    SqliteService sqliteService = null;
+    StorageService storageService = null;
 
     List<DynamicXPath> xpaths = new ArrayList<>();
 
     private Vertx vertx;
 
-    public SnippetExtractorServiceImpl(Vertx vertx, SqliteService sqliteService){
+    public SnippetExtractorServiceImpl(Vertx vertx, StorageService storageService){
         this.vertx = vertx;
-        this.sqliteService = sqliteService;
+        this.storageService = storageService;
     }
 
     @Override

@@ -51,7 +51,7 @@ public class GetDOMSnapshot extends Instruction implements MultiStepInstruction{
         String domSnapshot = response.getString("domSnapshot");
         String sourceNodeId = response.getString("sourceNodeId");
 
-        ctx.sqlite().getNormalizedHrefsByLabel(executionRequest.getString("parameterName"))
+        ctx.storage().getNormalizedHrefsByLabel(executionRequest.getString("parameterName"))
                 .compose(labelHrefs -> {
 
                     //labelHrefs are a set of normalized href values that correspond with this parameter label.

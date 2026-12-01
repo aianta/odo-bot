@@ -1,7 +1,7 @@
 package ca.ualberta.odobot.snippets;
 
 import ca.ualberta.odobot.snippets.impl.SnippetExtractorServiceImpl;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.codegen.annotations.ProxyGen;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
@@ -12,7 +12,7 @@ import java.util.List;
 @ProxyGen
 public interface SnippetExtractorService {
 
-    static SnippetExtractorService create(Vertx vertx, SqliteService sqliteService){return new SnippetExtractorServiceImpl(vertx, sqliteService); }
+    static SnippetExtractorService create(Vertx vertx, StorageService storageService){return new SnippetExtractorServiceImpl(vertx, storageService); }
 
     static SnippetExtractorService createProxy(Vertx vertx, String address){
         return new SnippetExtractorServiceVertxEBProxy(vertx, address);

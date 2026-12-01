@@ -6,7 +6,7 @@ import ca.ualberta.odobot.elasticsearch.ElasticsearchService;
 import ca.ualberta.odobot.logpreprocessor.LogPreprocessor;
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
 import ca.ualberta.odobot.semanticflow.navmodel.NavPath;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.CompositeFuture;
@@ -41,7 +41,7 @@ public class Extractor extends HttpServiceVerticle {
 
     private static ElasticsearchService elasticsearchService;
 
-    private static SqliteService sqliteService;
+    private static StorageService storageService;
 
     private static SnippetExtractorService snippetExtractorService;
 
@@ -49,12 +49,12 @@ public class Extractor extends HttpServiceVerticle {
         super.onStart();
 
         //Initalize SQLite Service Proxy
-        ServiceProxyBuilder sqliteServiceProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
-                .setAddress(SQLITE_SERVICE_ADDRESS);
-        sqliteService = sqliteServiceProxyBuilder.build(SqliteService.class);
+        ServiceProxyBuilder storageServiceProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
+                .setAddress(STORAGE_SERVICE_ADDRESS);
+        storageService = storageServiceProxyBuilder.build(StorageService.class);
 
         //Setup Snippet Extractor Service
-        snippetExtractorService = SnippetExtractorService.create(vertx.getDelegate(), sqliteService);
+        snippetExtractorService = SnippetExtractorService.create(vertx.getDelegate(), storageService);
         new ServiceBinder(vertx.getDelegate())
                 .setAddress(SNIPPET_EXTRACTOR_SERVICE_ADDRESS)
                 .register(SnippetExtractorService.class, snippetExtractorService);
@@ -126,7 +126,7 @@ public class Extractor extends HttpServiceVerticle {
                 DynamicXPath dynamicXPath = NavPath.nodeToDynamicXPath(curr);
                 if (dynamicXPath != null){
                     dynamicXPaths.put(dynamicXPath, instances);
-                    sqliteService.saveDynamicXpath(dynamicXPath.toJson(), dynamicXPath.toString(), (String)curr.getProperty("id") );
+                    storageService.saveDynamicXpath(dynamicXPath.toJson(), dynamicXPath.toString(), (String)curr.getProperty("id") );
 
                     //Only update the nav model iff this particular node has not been annotated with a resource parameter.
                     if(!curr.hasRelationship(Direction.OUTGOING, RelationshipType.withName("PARAM"))){
@@ -297,7 +297,7 @@ public class Extractor extends HttpServiceVerticle {
         Elements parentElements = document.selectXpath(xPath.getPrefix()); //This should yield the parent element.
         log.info("Found {} parent elements matching dynamic xpath prefix.", parentElements.size());
 
-        List<Future> sqliteSaveFutures = new ArrayList<>();
+        List<Future> saveFutures = new ArrayList<>();
 
         final String _baseURI = baseURI;
 
@@ -331,9 +331,9 @@ public class Extractor extends HttpServiceVerticle {
                     snippets.add(_childHTML);
 
                     if(_baseURI != null){
-                        sqliteSaveFutures.add(sqliteService.saveSnippet(_childHTML, xPath.toString(), "child", htmlString, _baseURI));
+                        saveFutures.add(storageService.saveSnippet(_childHTML, xPath.toString(), "child", htmlString, _baseURI));
                     }else{
-                        sqliteSaveFutures.add(sqliteService.saveSnippetNoURI(_childHTML, xPath.toString(), "child", htmlString));
+                        saveFutures.add(storageService.saveSnippetNoURI(_childHTML, xPath.toString(), "child", htmlString));
                     }
 
                     childSnippetCount++;
@@ -343,9 +343,9 @@ public class Extractor extends HttpServiceVerticle {
             if(childSnippetCount > 1){
                 snippets.add(element.outerHtml());
                 if(_baseURI != null){
-                    sqliteSaveFutures.add(sqliteService.saveSnippet(element.outerHtml(), xPath.toString(), "parent", htmlString, _baseURI));
+                    saveFutures.add(storageService.saveSnippet(element.outerHtml(), xPath.toString(), "parent", htmlString, _baseURI));
                 }else{
-                    sqliteSaveFutures.add(sqliteService.saveSnippetNoURI(element.outerHtml(), xPath.toString(), "parent", htmlString));
+                    saveFutures.add(storageService.saveSnippetNoURI(element.outerHtml(), xPath.toString(), "parent", htmlString));
                 }
 
             }
@@ -353,7 +353,7 @@ public class Extractor extends HttpServiceVerticle {
         });
 
 
-        return CompositeFuture.all(sqliteSaveFutures).compose(done->Future.succeededFuture(snippets));
+        return CompositeFuture.all(saveFutures).compose(done->Future.succeededFuture(snippets));
     }
 
     private static Element mergeTableWithSnippet(Element table, Element snippet){

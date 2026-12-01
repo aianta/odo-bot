@@ -6,8 +6,8 @@ import ca.ualberta.odobot.semanticflow.navmodel.NavPath;
 import ca.ualberta.odobot.semanticflow.navmodel.NavPathsConstructor;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.SqliteVectorService;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.VectorService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
@@ -34,9 +34,9 @@ public class TaskPlannerVerticle extends HttpServiceVerticle {
 
     public static TaskPlannerService service;
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
 
-    public static SqliteVectorService sqliteVectorService;
+    public static VectorService vectorService;
 
     public static Neo4JUtils neo4j;
 
@@ -59,12 +59,12 @@ public class TaskPlannerVerticle extends HttpServiceVerticle {
 
 
         //Init SQLite Service Proxy
-        sqliteService = SqliteService.createProxy(vertx.getDelegate(), SQLITE_SERVICE_ADDRESS);
+        storageService = StorageService.createProxy(vertx.getDelegate(), STORAGE_SERVICE_ADDRESS);
 
-        sqliteVectorService = SqliteVectorService.createProxy(vertx.getDelegate(), SQLITE_VECTOR_SERVICE_ADDRESS);
+        vectorService = VectorService.createProxy(vertx.getDelegate(), VECTOR_SERVICE_ADDRESS);
 
         //Init and expose TaskPlanner Service
-        service = TaskPlannerService.create(vertx.getDelegate(), _config, sqliteService, sqliteVectorService,  neo4j);
+        service = TaskPlannerService.create(vertx.getDelegate(), _config, storageService, vectorService,  neo4j);
         new ServiceBinder(vertx.getDelegate())
                 .setAddress(TASK_PLANNER_SERVICE_ADDRESS)
                 .register(TaskPlannerService.class, service);
@@ -158,7 +158,7 @@ public class TaskPlannerVerticle extends HttpServiceVerticle {
 
         Transaction tx = LogPreprocessor.graphDB.db.beginTx();
 
-        NavPathsConstructor constructor = new NavPathsConstructor(null, sqliteService);
+        NavPathsConstructor constructor = new NavPathsConstructor(null, storageService);
 
 
         List<NavPath> result = constructor.construct(tx, startingNodeId, objectParameters, inputParameters, apiCalls);

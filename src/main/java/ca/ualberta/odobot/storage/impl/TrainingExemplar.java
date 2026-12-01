@@ -1,4 +1,4 @@
-package ca.ualberta.odobot.sqlite.impl;
+package ca.ualberta.odobot.storage.impl;
 
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;

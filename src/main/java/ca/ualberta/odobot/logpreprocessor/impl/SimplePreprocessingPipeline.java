@@ -11,8 +11,8 @@ import ca.ualberta.odobot.semanticflow.model.semantictrace.SemanticTrace;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.strategy.AlphaStrategy;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.strategy.BaseStrategy;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.strategy.SemanticTraceConstructionStrategy;
-import ca.ualberta.odobot.sqlite.impl.DbLogEntry;
-import ca.ualberta.odobot.sqlite.impl.TrainingExemplar;
+import ca.ualberta.odobot.storage.impl.DbLogEntry;
+import ca.ualberta.odobot.storage.impl.TrainingExemplar;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.Multimap;
 
@@ -170,7 +170,7 @@ public class SimplePreprocessingPipeline extends AbstractPreprocessingPipeline i
 
     public Future<SemanticTrace> makeSemanticTrace(Timeline timeline){
 
-        SemanticTraceConstructionStrategy strategy = new AlphaStrategy(sqliteService);
+        SemanticTraceConstructionStrategy strategy = new AlphaStrategy(storageService);
         return strategy.construct(timeline);
 
     }
@@ -242,7 +242,7 @@ public class SimplePreprocessingPipeline extends AbstractPreprocessingPipeline i
                     curr.getExtras(),
                     curr.getClickEvent().getDomSnapshot().outerHtml()
             );
-            sqliteService.saveTrainingExemplar(exemplar.toJson());
+            storageService.saveTrainingExemplar(exemplar.toJson());
             result.add(exemplar);
 
         }

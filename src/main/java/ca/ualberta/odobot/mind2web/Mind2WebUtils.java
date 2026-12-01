@@ -3,7 +3,7 @@ package ca.ualberta.odobot.mind2web;
 
 import ca.ualberta.odobot.semanticflow.navmodel.DynamicXPath;
 import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.json.JsonArray;
@@ -112,7 +112,7 @@ public class Mind2WebUtils {
                      String [] data = new String [] {json.getString("raw_html"), taskId + "|" +json.getString("action_uid")};
 
                      AlreadyDone alreadyDone = new AlreadyDone();
-                     alreadyDone.future = Mind2WebService.sqliteService.hasBeenMinedForDynamicXpaths(taskId, json.getString("action_uid")).compose(_isDone->{
+                     alreadyDone.future = Mind2WebService.storageService.hasBeenMinedForDynamicXpaths(taskId, json.getString("action_uid")).compose(_isDone->{
                          if(_isDone){
                              log.info("{} is already done", alreadyDone.id);
                              return Future.succeededFuture(Set.of());
@@ -128,7 +128,7 @@ public class Mind2WebUtils {
                              return miningTask.getFuture()
                                      .onSuccess(done->{
                                          log.info("Finished {} found {} dynamic xpaths in {}ms", alreadyDone.id, done.size(), miningTask.getElapsedTimeInMilli());
-                                         Mind2WebService.sqliteService.saveDynamicXpathMiningProgress(taskId, json.getString("action_uid"));
+                                         Mind2WebService.storageService.saveDynamicXpathMiningProgress(taskId, json.getString("action_uid"));
                                      });
                          }
                      });

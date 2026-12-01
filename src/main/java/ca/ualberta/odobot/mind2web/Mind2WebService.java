@@ -8,7 +8,7 @@ import ca.ualberta.odobot.semanticflow.navmodel.Neo4JUtils;
 import ca.ualberta.odobot.semanticflow.navmodel.nodes.EndNode;
 import ca.ualberta.odobot.semanticflow.navmodel.nodes.NavNode;
 import ca.ualberta.odobot.semanticflow.navmodel.nodes.StartNode;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.reactivex.rxjava3.core.Completable;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpMethod;
@@ -31,7 +31,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static ca.ualberta.odobot.logpreprocessor.Constants.SQLITE_SERVICE_ADDRESS;
+import static ca.ualberta.odobot.logpreprocessor.Constants.STORAGE_SERVICE_ADDRESS;
 import static ca.ualberta.odobot.mind2web.DocumentTainter.KEEP_ID_TAINT;
 
 public class Mind2WebService extends HttpServiceVerticle {
@@ -108,17 +108,17 @@ public class Mind2WebService extends HttpServiceVerticle {
 
     Set<DynamicXPath> dynamicXPaths = new HashSet<>();
 
-    public static SqliteService sqliteService;
+    public static StorageService storageService;
 
 
     public Completable onStart(){
         super.onStart();
 
         //Init SQLite Service
-        sqliteService = SqliteService.create(vertx.getDelegate());
+        storageService = StorageService.create(vertx.getDelegate());
         new ServiceBinder(vertx.getDelegate())
-                .setAddress(SQLITE_SERVICE_ADDRESS)
-                .register(SqliteService.class, sqliteService);
+                .setAddress(STORAGE_SERVICE_ADDRESS)
+                .register(StorageService.class, storageService);
 
         //Configure model construction route
         modelConstructionRoute = api.route().method(HttpMethod.POST).path(MODEL_CONSTRUCTION_PATH);
@@ -492,7 +492,7 @@ public class Mind2WebService extends HttpServiceVerticle {
         rc.next();
 
         //Retrieve dynamic xpaths for this website and save them to the routing context.
-//        sqliteService.loadDynamicXpaths(website).onSuccess(dxpaths->{
+//        storageService.loadDynamicXpaths(website).onSuccess(dxpaths->{
 //
 //            List<DynamicXPath> _dxpaths = dxpaths.stream()
 //                    .map(o->(JsonObject)o)
@@ -654,7 +654,7 @@ public class Mind2WebService extends HttpServiceVerticle {
 
         rc.put("xpaths", xpaths);
 
-        sqliteService.loadDynamicXpaths(website).onSuccess(dxpaths->{
+        storageService.loadDynamicXpaths(website).onSuccess(dxpaths->{
             List<DynamicXPath> _dxpaths = dxpaths.stream()
                     .map(o->(JsonObject)o)
                     .map(DynamicXPath::fromJson)

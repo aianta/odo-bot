@@ -3,8 +3,8 @@ package ca.ualberta.odobot.semanticflow.model.semantictrace.strategy;
 import ca.ualberta.odobot.semanticflow.model.*;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.SemanticLabel;
 import ca.ualberta.odobot.semanticflow.model.semantictrace.SemanticTrace;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.impl.DbLogEntry;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.impl.DbLogEntry;
 import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
@@ -22,8 +22,8 @@ public class BaseStrategy extends AbstractStrategy implements SemanticTraceConst
 
     private static final Logger log = LoggerFactory.getLogger(BaseStrategy.class);
 
-    public BaseStrategy(SqliteService sqliteService) {
-        super(sqliteService);
+    public BaseStrategy(StorageService storageService) {
+        super(storageService);
     }
 
     @Override
@@ -77,7 +77,7 @@ public class BaseStrategy extends AbstractStrategy implements SemanticTraceConst
                          */
 
                         Future<Optional<SemanticLabel>> labelFuture =
-                                sqliteService.selectLogs(networkEvent.getMillisecondTimestamp(), 500).<Optional<SemanticLabel>>compose(databaseOperations->{
+                                storageService.selectLogs(networkEvent.getMillisecondTimestamp(), 500).<Optional<SemanticLabel>>compose(databaseOperations->{
 
                                     /**
                                      * databaseOperations here is going to be a JsonArray of DbLogEntries in JsonObject forms.

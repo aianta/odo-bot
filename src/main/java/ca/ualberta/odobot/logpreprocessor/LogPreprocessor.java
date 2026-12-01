@@ -14,8 +14,8 @@ import ca.ualberta.odobot.semanticflow.model.semantictrace.SemanticTrace;
 import ca.ualberta.odobot.semanticflow.navmodel.*;
 import ca.ualberta.odobot.snippet2xml.SemanticSchema;
 import ca.ualberta.odobot.snippets.SnippetExtractorService;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.impl.TrainingExemplar;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.impl.TrainingExemplar;
 import ca.ualberta.odobot.tpg.service.TPGService;
 import edu.stanford.nlp.pipeline.StanfordCoreNLP;
 import io.reactivex.rxjava3.core.Completable;
@@ -62,7 +62,7 @@ public class LogPreprocessor extends AbstractVerticle {
 
     private static SnippetExtractorService snippetExtractorService;
 
-    private static SqliteService sqliteService;
+    private static StorageService storageService;
 
     private Set<Class> mountedPipelines = new HashSet<>();
 
@@ -110,13 +110,13 @@ public class LogPreprocessor extends AbstractVerticle {
             api = Router.router(vertx);
 
             //Init SQLite Service
-            sqliteService = SqliteService.create(vertx.getDelegate());
+            storageService = StorageService.create(vertx.getDelegate());
             new ServiceBinder(vertx.getDelegate())
-                    .setAddress(SQLITE_SERVICE_ADDRESS)
-                    .register(SqliteService.class, sqliteService);
+                    .setAddress(STORAGE_SERVICE_ADDRESS)
+                    .register(StorageService.class, storageService);
 
             //TODO -> refactor this, probably...
-            pathsConstructor = new NavPathsConstructor(graphDB, sqliteService);
+            pathsConstructor = new NavPathsConstructor(graphDB, storageService);
 
 
             //Init DOMSequencing Service
@@ -330,7 +330,7 @@ public class LogPreprocessor extends AbstractVerticle {
         Route makeTrainingExemplarsRoute = router.route().method(HttpMethod.GET).path("/preprocessing/pipelines/"+pipeline.slug() + "/makeTrainingExemplars");
         makeTrainingExemplarsRoute.handler(rc->{
             String dataset = rc.request().getParam("dataset");
-            sqliteService.loadTrainingMaterialsForDataset(dataset)
+            storageService.loadTrainingMaterialsForDataset(dataset)
                     .onFailure(err->log.error(err.getMessage(),err))
                     .onSuccess(materials->{
                         List<TrainingMaterials> datasetMaterials = materials.stream().map(o->(JsonObject)o).map(TrainingMaterials::fromJson).collect(Collectors.toList());
@@ -587,7 +587,7 @@ public class LogPreprocessor extends AbstractVerticle {
 
     private void testingCollapse(RoutingContext rc){
 
-        CollapsingTraversal collapsingTraversal = new CollapsingTraversal(graphDB, sqliteService);
+        CollapsingTraversal collapsingTraversal = new CollapsingTraversal(graphDB, storageService);
         List<Collapse> collapses = collapsingTraversal.doCollapsePass();
 
         log.info("Found {} collapsable patterns!", collapses.size());
@@ -598,7 +598,7 @@ public class LogPreprocessor extends AbstractVerticle {
 
     private void testingPostLocationEffectMerger(RoutingContext rc){
 
-        PostLocationEffectMerger merger = new PostLocationEffectMerger(graphDB, sqliteService);
+        PostLocationEffectMerger merger = new PostLocationEffectMerger(graphDB, storageService);
         merger.doPass();
 
 
@@ -611,14 +611,14 @@ public class LogPreprocessor extends AbstractVerticle {
     private void schemaAnnotation(RoutingContext rc){
 
         /**
-         * 1. Query sqlite to retrieve all schemas, and their corresponding source node ids.
+         * 1. Query storage to retrieve all schemas, and their corresponding source node ids.
          * 2. Find the nodes in the nav model and add parameter nodes and relationships as appropriate.
          */
 
-        sqliteService.getSemanticSchemasWithSourceNodeIds()
+        storageService.getSemanticSchemasWithSourceNodeIds()
                 .onSuccess(schemasAndSourceNodeIds->{
 
-                    //Unwrap the json objects returned from the sqlite service into a nice map of schemas and source node ids.
+                    //Unwrap the json objects returned from the storage service into a nice map of schemas and source node ids.
 
                     Map<SemanticSchema, String> inputMap = Utils.schemaParametersToMap(schemasAndSourceNodeIds);
 

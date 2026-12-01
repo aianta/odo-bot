@@ -1,6 +1,6 @@
 package ca.ualberta.odobot.tpg.service.impl;
 
-import ca.ualberta.odobot.sqlite.impl.TrainingExemplar;
+import ca.ualberta.odobot.storage.impl.TrainingExemplar;
 import ca.ualberta.odobot.tpg.TPGAlgorithm;
 import ca.ualberta.odobot.tpg.TPGLearn;
 import ca.ualberta.odobot.tpg.service.AbstractTrainingTask;

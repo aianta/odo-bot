@@ -35,10 +35,13 @@ counts, screenshot counts, trajectory row), and runs cross-checks: every final t
 and screenshots; ledger and db agree on result and executed steps; model clicks that OdoX never logged; retries;
 API-key-like strings. About 15 s for a 50-task, 1.6 GB run.
 
-**The trajectory db:** never open the live `db/trajectories.db` while OdoBot runs (Windows bind-mount locking is
-unreliable; a reader can roll back the writer's journal). The script asks the running `odobot` container for a snapshot
-(`POST /api/trajectories/snapshot`, lands in `db/trajectories-snapshot-<ts>.db`), or copies the file when the container
-is stopped. Analyse that copy. Before trusting it, `report.md`'s `trajectories:` line should show everything committed
+**The trajectory db:** what the script analyses is always a SQLite file of the trajectory schema, never the live
+store. The live store is `db/trajectories.db` or Postgres, as `storage.backend` in `config/main.yaml` says. With the
+`odobot` container running, the script asks it for a snapshot of the run
+(`POST /api/trajectories/snapshot?experimentId=<run id>`, lands in `db/trajectories-snapshot-<ts>.db`). With it stopped,
+it copies `db/trajectories.db` (sqlite), or runs `gradlew trajectorySnapshot` (postgres; it reaches the server on
+localhost, `ODOBOT_PG_HOST` overrides). Never open a live SQLite `db/trajectories.db` while OdoBot runs (Windows
+bind-mount locking is unreliable; a reader can roll back the writer's journal). Analyse the copy. Before trusting it, `report.md`'s `trajectories:` line should show everything committed
 (`trajectories_settled` in the ledger; `curl -s localhost:8076/api/trajectories/status` → `staged` 0).
 
 ## 2. What each artifact holds
@@ -71,7 +74,7 @@ is stopped. Analyse that copy. Before trusting it, `report.md`'s `trajectories:`
 - `results/<run-id>-tokens.json`: run-wide token and timing summary.
 - `attempts/<task>/a<n>/`: files of superseded attempts after a retry (the top level holds the final attempt).
 
-### `db/trajectories.db` (schema: `src/main/java/ca/ualberta/odobot/trajectory/TrajectorySchema.java`; design notes in `docs/capturing-trajectories-at-scale/index.html`)
+### The trajectory db: a snapshot of `db/trajectories.db` or the Postgres store (schema: `src/main/java/ca/ualberta/odobot/trajectory/TrajectorySchema.java`; design notes in `docs/capturing-trajectories-at-scale/index.html`)
 - `trajectories`: one row per task (`experiment_id` = run id, `eval_id`, `webarena_task_id`): task text and
   definition (no cookies), agent/model/config, OdoBot commit, OdoX version, end reason, `eval_result`, `success`,
   `score`, `agent_answer`, `eval_types`, full `eval_report`. **Final attempt only** (unique on experiment + eval id).

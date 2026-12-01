@@ -1,6 +1,6 @@
 package ca.ualberta.odobot.semanticflow.model;
 
-import ca.ualberta.odobot.sqlite.impl.DbLogEntry;
+import ca.ualberta.odobot.storage.impl.DbLogEntry;
 import io.vertx.codegen.doc.Tag;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;

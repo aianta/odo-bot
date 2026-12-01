@@ -2,8 +2,8 @@ package ca.ualberta.odobot.tpg;
 
 import ca.ualberta.odobot.domsequencing.DOMSequencingService;
 import ca.ualberta.odobot.elasticsearch.ElasticsearchService;
-import ca.ualberta.odobot.sqlite.SqliteService;
-import ca.ualberta.odobot.sqlite.impl.TrainingExemplar;
+import ca.ualberta.odobot.storage.StorageService;
+import ca.ualberta.odobot.storage.impl.TrainingExemplar;
 import ca.ualberta.odobot.tpg.service.TPGService;
 import io.reactivex.rxjava3.core.Completable;
 
@@ -46,7 +46,7 @@ public class TPGVerticle extends AbstractVerticle {
 
     private TPGService tpgService;
     private ElasticsearchService elasticsearchService;
-    private SqliteService db;
+    private StorageService db;
 
     private DOMSequencingService domSequencingService;
 
@@ -72,8 +72,8 @@ public class TPGVerticle extends AbstractVerticle {
 
             //Initialize SQLite Service proxy
             ServiceProxyBuilder dbServiceProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
-                    .setAddress(SQLITE_SERVICE_ADDRESS);
-            db = dbServiceProxyBuilder.build(SqliteService.class);
+                    .setAddress(STORAGE_SERVICE_ADDRESS);
+            db = dbServiceProxyBuilder.build(StorageService.class);
 
             ServiceProxyBuilder domSequencingServiceProxyBuilder = new ServiceProxyBuilder(vertx.getDelegate())
                     .setAddress(DOMSEQUENCING_SERVICE_ADDRESS);

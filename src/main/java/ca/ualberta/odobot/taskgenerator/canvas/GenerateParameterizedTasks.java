@@ -1,7 +1,7 @@
 package ca.ualberta.odobot.taskgenerator.canvas;
 
 import ca.ualberta.odobot.common.AbstractOpenAIStrategy;
-import ca.ualberta.odobot.sqlite.SqliteService;
+import ca.ualberta.odobot.storage.StorageService;
 import io.vertx.config.ConfigRetriever;
 import io.vertx.config.ConfigRetrieverOptions;
 import io.vertx.config.ConfigStoreOptions;
@@ -37,7 +37,7 @@ public class GenerateParameterizedTasks extends AbstractOpenAIStrategy {
     private static final String configPath = "./config/parameterized-task-generator.yaml";
     private static final String canvasRootUrl = "https://community.canvaslms.com";
 
-    private static SqliteService sqlite;
+    private static StorageService storage;
     private List<CanvasSourceFile> canvasSourceFiles;
 
     public static void main (String [] args) throws InterruptedException {
@@ -51,7 +51,7 @@ public class GenerateParameterizedTasks extends AbstractOpenAIStrategy {
                 .build();
 
         //Initialize Sqlite Service
-        sqlite = SqliteService.create(vertx);
+        storage = StorageService.create(vertx);
 
 
         ConfigStoreOptions yamlStore = new ConfigStoreOptions()
@@ -75,21 +75,21 @@ public class GenerateParameterizedTasks extends AbstractOpenAIStrategy {
                     //List<CanvasTask> tasks = generator.loadTasksFromDirectory(_config.getString("canvasTasksOutputDir"));
 
                     //For saving parameterized tasks to the database.
-//                    Future.all(tasks.stream().map(task->sqlite.insertTask(task)).collect(Collectors.toList()))
+//                    Future.all(tasks.stream().map(task->storage.insertTask(task)).collect(Collectors.toList()))
 //                            .onFailure(err->log.error(err.getMessage(), err))
 //                            .onSuccess(done->log.info("Done saving parameterized tasks to the database!"))
 //                    ;
 
                     //For updating parameterized tasks after manually reviewing parameters in the database.
                     log.info("Loading tasks from database");
-                    sqlite.loadTasks().onSuccess(
+                    storage.loadTasks().onSuccess(
                             tasks->{
 
                                 log.info("Updating parameterization based on selected valid parameters.");
                                 tasks.forEach(CanvasTask::refreshParameterizedTask);
 
                                 Future.all(
-                                        tasks.stream().map(task->sqlite.updateTask(task)).collect(Collectors.toList())
+                                        tasks.stream().map(task->storage.updateTask(task)).collect(Collectors.toList())
                                 ).onSuccess(done->log.info("Updated tasks in database!"))
                                         .onFailure(err->log.error(err.getMessage(),err));
 
