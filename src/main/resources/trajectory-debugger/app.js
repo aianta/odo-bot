@@ -235,6 +235,18 @@
           try { drawer.dom = await api(`/entities/${drawer.entityId}/dom`); } catch (e) { drawer.dom = ''; fail(e); }
         }
       }
+      // The snapshot as the frame shows it: a CSP that refuses every network load. Its stylesheets, images and fonts
+      // point at the recorded site, which this browser often cannot reach; a pending <head> stylesheet blocks the
+      // frame's first paint until the connection times out, so it stayed blank. Blocked loads fail at once instead.
+      const DOM_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+      const domPreview = computed(() => {
+        const html = drawer.dom;
+        if (html == null) return null;
+        const head = /<head(\s[^>]*)?>/i.exec(html);
+        if (head) return html.slice(0, head.index + head[0].length) + DOM_CSP + html.slice(head.index + head[0].length);
+        const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+        return doctype ? doctype[0] + DOM_CSP + html.slice(doctype[0].length) : DOM_CSP + html;
+      });
       function downloadDom() {
         const blob = new Blob([drawer.dom || ''], { type: 'text/html' });
         const a = document.createElement('a');
@@ -378,7 +390,7 @@
         timelines, maxLength, transmitting, stack, diag, odox, odobot, page, hops, scripts, loguiOk,
         KINDS, kindColor, IMAGE_KINDS, ago, time, sampleRequest, rowFields, drawerTimeline,
         setRecording, endSession, newTimeline, saveTitle, setActive, deleteTimeline, toggleSelect, cellClick,
-        openEntity, openTimelineNotes, closeDrawer, saveEntityNotes, saveTimelineNotes, loadDom, downloadDom,
+        openEntity, openTimelineNotes, closeDrawer, saveEntityNotes, saveTimelineNotes, loadDom, downloadDom, domPreview,
         download, openImport, closeImport, loadDataset, upload, togglePick, pickExperiment, doImport, copyRaw,
       };
     },
@@ -513,7 +525,7 @@
                 <button class="btn small" @click="loadDom">{{ drawer.domOpen ? 'Hide' : 'Show' }} page snapshot</button>
                 <button class="btn small" :disabled="drawer.dom == null" @click="downloadDom">Download HTML</button>
               </div>
-              <iframe v-if="drawer.domOpen && drawer.dom != null" class="dom" sandbox="" :srcdoc="drawer.dom" style="margin-top:6px"></iframe>
+              <iframe v-if="drawer.domOpen && drawer.dom != null" class="dom" sandbox="" :srcdoc="domPreview" style="margin-top:6px"></iframe>
             </section>
             <details class="json"><summary>Full row JSON</summary><ul class="json-tree" style="padding-left:0;border:0"><json-tree :value="drawer.detail.row" :depth="1"/></ul></details>
           </template>
