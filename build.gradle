@@ -55,6 +55,16 @@ shadowJar{
     }
     zip64 = true
 
+    // Every CoreNLP pipeline in OdoBot runs tokenize,ssplit,pos,lemma (+ custom annotators); of those only pos loads a
+    // model file (pos-tagger/english-left3words-distsim.tagger). Drop the other ~460 MB of models (coref, truecase,
+    // ner, dcoref, kbp, parser, ...). Adding ner/parse/depparse/coref to a pipeline needs these excludes revisited.
+    // See docs/odobot-jar-anatomy/index.html.
+    exclude { element ->
+        // Directory paths have no trailing slash; add one so the pos-tagger directory itself is not pruned.
+        def p = element.path + (element.directory ? '/' : '')
+        p.startsWith('edu/stanford/nlp/models/') && !p.startsWith('edu/stanford/nlp/models/pos-tagger/')
+    }
+
     mergeServiceFiles {
         include 'META-INF/services/io.vertx.core.spi.VerticleFactory'
     }
@@ -186,8 +196,9 @@ dependencies {
      * Stanford CoreNLP
      */
     implementation "edu.stanford.nlp:stanford-corenlp:$corenlp_version"
+    // Only the POS tagger model is packaged (see the shadowJar excludes and docs/odobot-jar-anatomy/index.html).
+    // models-english (~445 MB: srparser, ner, coref, a larger POS model, ...) is not used by any pipeline.
     implementation "edu.stanford.nlp:stanford-corenlp:$corenlp_version:models"
-    implementation "edu.stanford.nlp:stanford-corenlp:$corenlp_version:models-english"
 
     // https://mvnrepository.com/artifact/org.apache.commons/commons-csv
     implementation group: 'org.apache.commons', name: 'commons-csv', version: '1.10.0'

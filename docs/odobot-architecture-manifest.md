@@ -847,7 +847,7 @@ hard-coded. The `*-example.yaml` files are the intended template.
 | `Constants.DEEP_SERVICE_HOST` | External "deep service" at `172.31.208.70:5000` (⚠️ used only by abandoned pipelines) |
 | `ModelConstructionVerticle` | Odo-LSH default `172.26.130.231:5000` (overridden by config) |
 | `LogPreprocessor`, `DataEntry2LabelVerticle`, `Mind2WebService` | `bolt://localhost:7687`, user `neo4j`, password `odobotdb` |
-| `StorageConfig` | the `storage` block of `config/main.yaml`: SQLite `db/odobot.db` by default, or Postgres (`odobot-postgres:5432`) |
+| `StorageConfig` | the `storage` block of `config/main.yaml`: SQLite `db/odobot.db` by default, or Postgres (`odobot-postgres:5432`, started with OdoBot by `docker-compose.yml`) |
 
 ### 7.6 Dead or vestigial code
 

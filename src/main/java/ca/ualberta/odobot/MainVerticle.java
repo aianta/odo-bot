@@ -94,7 +94,7 @@ public class MainVerticle extends ConfigurableVerticle {
             try{
                 statement.execute("CREATE EXTENSION IF NOT EXISTS vector");
             }catch (SQLException e){
-                throw new SQLException("the pgvector extension is not available (" + e.getMessage() + "); build the server with scripts/postgres-pgvector", e);
+                throw new SQLException("the pgvector extension is not available (" + e.getMessage() + "); start the server with docker compose up -d postgres (docker-compose.yml)", e);
             }
         }
     }

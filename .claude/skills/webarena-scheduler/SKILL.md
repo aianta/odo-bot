@@ -13,6 +13,9 @@ own, so several requests run at once on **one** OdoBot (the `odobot` container, 
 Each request carries the task's WebArena config (`webarena` block), so OdoBot scores the task when the agent stops,
 while its browser is still open. With `auth.mode: session` the agent starts logged in, as in WebArena.
 
+This skill covers runs on **this machine**. To run on cloud VMs (Arbutus) instead, see section 7 and the fleet-run
+skill.
+
 Reads outside odo-bot are blocked for the file tools in this project's sessions; work in the scheduler repo through
 the shell (`cd ... && .venv/Scripts/python.exe -m wasched ...`).
 
@@ -23,18 +26,20 @@ the shell (`cd ... && .venv/Scripts/python.exe -m wasched ...`).
 
 The scheduler talks to the container named in `odobot.container` (`odobot`), at `odobot.api_url`
 (`http://localhost:8076`), reads its outputs through the `execution_events` mount, and gives Firefox its
-`odobot-net` address. Recreate it from the current image:
+`odobot-net` address. OdoBot and its Postgres server (`storage.backend: postgres` in `config/main.yaml`) are both
+defined in `docker-compose.yml` at the odo-bot root. Recreate OdoBot from the current image:
 
 ```bash
-docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .      # if the code changed
-docker rm -f odobot
-docker run -d --name odobot --network odobot-net --ip 172.23.0.2 -p 7080:7080 -p 8076:8076 -p 8077:8077 \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/config:/application/config" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/execution_events:/application/execution_events" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/libs:/application/libs" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/db:/application/db" aianta/odobot:latest
+./gradlew shadowJar                                                    # if the code changed: the image packages this jar
+docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .      # ...then rebuild the image
+docker compose up -d --force-recreate odobot     # from odo-bot/; starts odobot-postgres first if it is down
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8076/api/health     # 200 when up
 ```
+
+Compose waits for Postgres to be healthy before it starts OdoBot, and `--force-recreate odobot` leaves Postgres
+running. OdoBot does not fall back to SQLite: with Postgres down it logs `Postgres at ... unreachable` and exits. If
+compose reports a conflict over the name `odobot`, a hand-started container (`docker run`, `cascon-experiment.bat`)
+holds it: `docker rm -f odobot` and run it again.
 
 Keep `wa-gateway` running: on Docker Desktop it is how the scheduler reaches container IPs. The scheduler starts its
 own app containers, so hand-started WebArena apps (`shopping`, `gitlab`, `forum`, ...) only use RAM during a run:
@@ -180,6 +185,30 @@ The scheduler tears its stacks down at the end (unless `--keep-envs`). Leftovers
 .venv/Scripts/python.exe -m wasched env down <names...>
 docker start shopping shopping_admin gitlab forum      # bring back hand-started apps if the user wants them
 ```
+
+## 7. On cloud workers (fleet runs)
+
+The same experiments can run on Arbutus VMs instead of this machine: `wasched fleet run -e experiments/<name>.json
+--pool big|three --repeats N`.
+- **Pools:** `big` is 1x cb16-60gb-560; `three` is 3x cb12-45gb-420.
+- **One repetition per VM:** each VM, created from the worker snapshot, runs one full repetition and is deleted when
+  its results are home; fresh VMs take the remaining repetitions.
+- **Where results go:** artifacts are merged into `execution_events/<run-id>/` and `db/` here, with one shared run id.
+  The summary is in `runs/<run-id>/fleet/summary.md`.
+- **Use the fleet-run skill** for the whole procedure: `wasched fleet status --pool <pool>` first, launching,
+  monitoring, failure reports, `fleet resume` and `fleet down`.
+
+Differences from a local run:
+- **Workers pull OdoBot from Docker Hub** (`aianta/odobot`, the newest tag, pinned by digest for the run). After
+  rebuilding the image here (section 1), `docker push aianta/odobot:<tag>` before a fleet run, or the workers run the
+  older Docker Hub image. `fleet status` and `fleet run` warn when a local image is newer than Docker Hub's.
+  **Ask the user before pushing.**
+- **Select for the workers' sites, not this machine's:**
+  `--available-sites shopping,shopping_admin,reddit,gitlab,wikipedia` (workers have wikipedia, not map).
+- **Workers store trajectories in this machine's Postgres** (`odobot-postgres`, over Tailscale): keep it running for
+  the whole fleet run.
+- **The model settings** (`odobot.llm`, judge, auth) are taken from this machine's `config/scheduler.yaml` and sent
+  to the workers; the API keys go to each worker when it is prepared.
 
 ## Caveats
 

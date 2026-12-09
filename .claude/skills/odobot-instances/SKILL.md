@@ -32,7 +32,7 @@ What concurrent tasks still need:
 
 ## Usage
 
-Run from the odo-bot project root. Build the image first if the code changed (`docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .`). Per the user's standing preference, **check in with the user before submitting e2e runs**.
+Run from the odo-bot project root. Build the image first if the code changed (`./gradlew shadowJar`, then `docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .`). Per the user's standing preference, **check in with the user before submitting e2e runs**.
 
 ```powershell
 $s = '.claude/skills/odobot-instances/odobot-instances.ps1'

@@ -394,9 +394,35 @@ The debugger (`http://localhost:8077`, `config/trajectory-debugger.yaml`, worksp
 
 ## Building Docker Image 
 
+The image packages the shadow jar built on the host (`build/libs/odo-bot-<version>-all.jar`); it doesn't compile OdoBot itself. Build the jar first, and again after every code change, or the image gets the old one:
+
 ```
-docker build --progress=plain -t aianta/odobot -f docker-gradle/Dockerfile .    
+./gradlew shadowJar
+docker build --progress=plain -t aianta/odobot -f docker-gradle/Dockerfile .
 ```
+
+Building needs JDK 26 on the host, the image's Java version. `build/libs/` must hold exactly one `*-all.jar`; after a version change run `./gradlew clean shadowJar`. The build context leaves out the sources, the rest of `build/` and other large folders (see `.dockerignore`).
+
+### Running OdoBot via Docker Compose
+
+OdoBot keeps its relational data (the odobot store, the synthetic-task vectors and the trajectory store) in the backend that `storage.backend` in `config/main.yaml` names: `sqlite` (files under `db/`, no setup) or `postgres` (one server, which any number of OdoBots can share). With `postgres`, OdoBot needs the server at startup and stops if it can't reach it; it does not fall back to SQLite.
+
+`docker-compose.yml` defines both containers: `odobot-postgres` (Postgres 19 with pgvector, built from `docker/postgres/`) and `odobot` (the `aianta/odobot:latest` image, built as above). Compose starts OdoBot only once Postgres reports healthy.
+
+```
+docker network create --subnet 172.23.0.0/16 odobot-net    # once, if no other tool has created it
+docker compose up -d                                       # Postgres, then OdoBot
+docker compose up -d --force-recreate odobot               # recreate OdoBot after rebuilding its image; Postgres keeps running
+docker compose up -d postgres                              # Postgres only
+docker compose down                                        # remove both containers; the data volume is kept
+```
+
+* **Network:** both containers join the external `odobot-net` network, which they share with the Firefox grids, the web applications and the WebArena scheduler. OdoBot is at `172.23.0.2` and Postgres at `172.23.250.10`.
+* **Postgres:** reachable as `odobot-postgres:5432` from containers on `odobot-net` and as `localhost:5432` from the host. The user is `postgres`, the password `odobot` (set `ODOBOT_PG_PASSWORD` to change it) and the database `odobot`. The data lives in the `odobot-pg` volume. On a new volume the image creates the `odobot` database and the `vector` extension (`docker/postgres/init-odobot.sql`).
+* **Host tools** such as `gradlew trajectorySnapshot` and the Postgres storage tests reach the server at `localhost` (set `ODOBOT_PG_HOST=localhost`). OdoBot doesn't have to be running for them.
+* **Name conflicts:** `cascon-experiment.bat` starts its own `odobot` container with `docker run`. If Compose reports that the name `odobot` is already in use, remove that container with `docker rm -f odobot` and run Compose again.
+
+To run OdoBot without Postgres, set `storage.backend: sqlite` and start the `odobot` container alone with the `docker run` line below.
 
 ### Running OdoBot via Docker
 
@@ -405,7 +431,7 @@ docker build --progress=plain -t aianta/odobot -f docker-gradle/Dockerfile .
 * `/config`: contains configuration YAML files for OdoBot services
 * `/execution_events`: When OdoBot executes tasks on a web application, this folder is populated with logs, telemetry and experiment results.
 * `/libs`: External libraries and tools required for OdoBot to function. 
-* `/db`: The folder containing SQLite (`odobot.db`) and Embedded Neo4J data. These store the application model OdoBot will use during task execution. It also holds the trajectory dataset (`trajectories.db`, `screenshots/`, `staging/`), see [Trajectory dataset](#trajectory-dataset). 
+* `/db`: The folder containing SQLite (`odobot.db`, with `storage.backend: sqlite`) and Embedded Neo4J data. These store the application model OdoBot will use during task execution. It also holds the trajectory dataset (`trajectories.db`, `screenshots/`, `staging/`), see [Trajectory dataset](#trajectory-dataset). 
 
 ### Port Bindings
 * `8076`: This is the port on which OdoBot exposes its `/api/evaluate` endpoint where tasks can be sent for evaluation.

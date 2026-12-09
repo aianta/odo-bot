@@ -1,0 +1,74 @@
+# OdoBot and the Postgres server it stores its data in (storage.backend: postgres in config/main.yaml).
+#
+#   docker compose up -d                   start Postgres, wait until it is healthy, then start OdoBot
+#   docker compose up -d postgres          Postgres only (e.g. for gradlew trajectorySnapshot or the storage tests)
+#   docker compose up -d --force-recreate odobot   recreate OdoBot (e.g. after rebuilding aianta/odobot:latest);
+#                                          Postgres keeps running
+#   docker compose build postgres          rebuild the Postgres image (docker build of docker/postgres)
+#   docker compose down                    remove both containers; the odobot-pg volume (the data) is kept
+#
+# Build the OdoBot image itself from the host-built jar: gradlew shadowJar, then
+#   docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .
+#
+# The odobot-net network is shared with the Firefox grids, web apps and the WebArena scheduler, so compose does not
+# own it. Create it once, if no other tool has:  docker network create --subnet 172.23.0.0/16 odobot-net
+#
+# Env (optional, e.g. in a .env file next to this one): ODOBOT_PG_PASSWORD (default odobot), ODOBOT_IMAGE
+# (default aianta/odobot:latest). The password only applies when the volume is first initialized.
+
+name: odobot
+
+services:
+  postgres:
+    build: docker/postgres
+    image: odobot-postgres:19-pgvector
+    container_name: odobot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${ODOBOT_PG_PASSWORD:-odobot}
+      POSTGRES_DB: odobot       # created, with the vector extension, on a new volume
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18+ images keep their data under /var/lib/postgresql/<major>/docker, not /var/lib/postgresql/data.
+      - odobot-pg:/var/lib/postgresql
+    networks:
+      odobot-net:
+        # Away from 172.23.0.x, which OdoBot (172.23.0.2) and hand-started grids use.
+        ipv4_address: 172.23.250.10
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "odobot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  odobot:
+    image: ${ODOBOT_IMAGE:-aianta/odobot:latest}
+    container_name: odobot
+    # OdoBot stops at startup if Postgres is unreachable (there is no fallback to SQLite), so wait for it.
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ODOBOT_PG_PASSWORD: ${ODOBOT_PG_PASSWORD:-odobot}
+    ports:
+      - "8076:8076"   # /api/evaluate and the rest of the HTTP API
+      - "7080:7080"   # guidance service (OdoX connects over odobot-net)
+      - "8077:8077"   # Trajectory Debugger
+    volumes:
+      - ./config:/application/config
+      - ./execution_events:/application/execution_events
+      - ./libs:/application/libs
+      - ./db:/application/db
+    networks:
+      odobot-net:
+        ipv4_address: 172.23.0.2
+
+networks:
+  odobot-net:
+    external: true
+
+volumes:
+  odobot-pg:
+    name: odobot-pg

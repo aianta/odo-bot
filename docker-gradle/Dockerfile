@@ -1,8 +1,7 @@
-FROM gradle:jdk26 AS builder
-WORKDIR /project
-COPY . /project/
-RUN gradle shadowJar --no-daemon
-
+# The image packages the shadow jar built on the host; it does not compile OdoBot itself. Build the jar first:
+#   gradlew shadowJar            (build/libs/odo-bot-<version>-all.jar)
+#   docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .
+# A stale jar is packaged as it is, so rebuild it after every code change.
 FROM eclipse-temurin:26-noble
 ENV APP_DIR=/application
 ENV APP_FILE=odobot.jar
@@ -26,7 +25,8 @@ RUN apt-get update && \
 RUN python3 -m pip config set global.break-system-packages true
 
 WORKDIR $APP_DIR
-COPY --from=builder /project/build/libs/*-all.jar $APP_DIR/$APP_FILE
+# Exactly one *-all.jar may be in build/libs (gradlew clean shadowJar if an old version is left over).
+COPY build/libs/*-all.jar $APP_DIR/$APP_FILE
 
 # Move over
 # Evaluation scripts

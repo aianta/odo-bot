@@ -54,7 +54,7 @@ REM OdoBot itself. ":latest" is a moving tag - consider pushing and pinning a da
 REM versioned tag (as canvas-bench does with :cascon-2026) for the archival artifact.
 REM
 REM NOTE: pulling this replaces whatever "aianta/odobot:latest" refers to locally. If you
-REM have built the image yourself (docker build -t aianta/odobot -f docker-gradle/Dockerfile .)
+REM have built the image yourself (gradlew shadowJar, then docker build -t aianta/odobot -f docker-gradle/Dockerfile .)
 REM your local build loses the tag and is left dangling.
 set "ODOBOT_IMAGE=aianta/odobot:cascon-2026"
 

@@ -10,10 +10,14 @@ An **experiment** is one experiment definition JSON POSTed to an OdoBot instance
 - Every artifact goes to `execution_events/<experimentId>/`.
 - To run tasks concurrently, set `maxConcurrentTasks`: one OdoBot instance runs them side by side (see "Concurrent tasks" below). Separate OdoBot instances (the `odobot-instances` skill) are deprecated and not needed for concurrency.
 
+For WebArena task sets, the webarena-scheduler skill builds these definitions, starts the environments and scores the
+tasks; the fleet-run skill runs them on cloud VMs (Arbutus). Use this skill for hand-written definitions sent to one
+OdoBot.
+
 `example-experiment.json` (next to this file) is a working template. It holds one string-match task from each of four WebArena apps (shopping_admin, shopping, reddit, gitlab), run by the uncharted Qwen agent. Its app addresses are placeholders, which must be filled in for each environment (see below).
 
 **Before any end-to-end run:**
-- **Rebuild the image if the code changed:** `docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .`
+- **Rebuild the image if the code changed:** `./gradlew shadowJar`, then `docker build -t aianta/odobot:latest -f docker-gradle/Dockerfile .` (the image packages the host-built jar from `build/libs/`; it does not compile)
 - **Check in with the user** before submitting. Runs take minutes per task and use the user's environment and model server.
 
 ## The experiment definition

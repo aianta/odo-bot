@@ -45,15 +45,10 @@ OdoBot also touches the session every 60 s while a person records, so a grid wit
 
 ## 3. OdoBot
 
-As in the webarena-scheduler skill, with the debugger's port published too:
+As in the webarena-scheduler skill. `docker-compose.yml` publishes the debugger's port 8077 and starts Postgres first:
 
 ```bash
-docker rm -f odobot
-docker run -d --name odobot --network odobot-net --ip 172.23.0.2 -p 7080:7080 -p 8076:8076 -p 8077:8077 \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/config:/application/config" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/execution_events:/application/execution_events" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/libs:/application/libs" \
-  -v "C:/Users/aiant/phdspace/odobleja/odo-bot/db:/application/db" aianta/odobot:latest
+docker compose up -d --force-recreate odobot     # from odo-bot/
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8076/api/health      # 200 when up
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8077/                # the debugger
 ```

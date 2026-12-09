@@ -22,3 +22,16 @@ test_task
 *.sh
 *.ttl
 *.csv
+
+# The image packages the host-built shadow jar (see docker-gradle/Dockerfile), so the sources and build tree stay out,
+# except the jar itself.
+src
+gradle
+build/*
+!build/libs
+build/libs/*
+!build/libs/*-all.jar
+.git
+neo4j-logs
+exploreData
+*.postman_collection.json

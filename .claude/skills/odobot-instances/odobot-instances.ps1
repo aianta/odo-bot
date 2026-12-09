@@ -111,7 +111,7 @@ function Invoke-Up {
         docker network create --subnet 172.23.0.0/16 $Network | Out-Null
     }
     docker image inspect $Image *> $null
-    if ($LASTEXITCODE -ne 0) { throw "Image $Image not found. Build it: docker build -t $Image -f docker-gradle/Dockerfile ." }
+    if ($LASTEXITCODE -ne 0) { throw "Image $Image not found. Build it: ./gradlew shadowJar, then docker build -t $Image -f docker-gradle/Dockerfile ." }
 
     $instances = $Start..($Start + $Count - 1) | ForEach-Object { Get-Instance $_ }
 
