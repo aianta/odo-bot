@@ -6,6 +6,9 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -103,5 +106,38 @@ class QwenImagesAndHistoryTest {
         assertTrue(json.startsWith("{\"type\": \"function\", \"function\": {\"name\": \"computer_use\", \"description\": \"Use a mouse"), json);
         assertTrue(json.contains("\"required\": [\"action\"]"));
         assertTrue(json.contains("The screen's resolution is 1000x1000."));
+    }
+
+    /**
+     * The tool as the agent saw it with key presses enabled (OdoBot 8340a6d, the single-site profiling run of
+     * 2026-12-09). With {@link QwenPrompts#KEY_PRESSES_ENABLED} on, the tool must match it byte for byte; with it off,
+     * it must be the same tool without the `key` action, its line of the action description and the `keys` parameter.
+     */
+    @Test
+    void toolsDefMatchesTheKeyPressSwitch() throws IOException {
+        String golden;
+        try (InputStream in = getClass().getResourceAsStream("/qwen/tools-def-with-key-presses.json")) {
+            assertNotNull(in, "golden tools def missing");
+            golden = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        JsonObject expected = new JsonObject(golden);
+        assertEquals(golden, PyJson.dumps(expected), "the golden file round-trips");
+
+        if (!QwenPrompts.KEY_PRESSES_ENABLED) {
+            JsonObject properties = expected.getJsonObject("function").getJsonObject("parameters").getJsonObject("properties");
+            JsonObject action = properties.getJsonObject("action");
+            String keyLine = QwenPrompts.KEY_ACTION_DESCRIPTION + "\n";
+            assertTrue(action.getString("description").startsWith(keyLine));
+            action.put("description", action.getString("description").substring(keyLine.length()));
+            action.getJsonArray("enum").remove("key");
+            assertNotNull(properties.remove("keys"));
+        }
+
+        String actual = PyJson.dumps(QwenPrompts.toolsDef(1920, 1088, CoordinateType.RELATIVE));
+        assertEquals(PyJson.dumps(expected), actual);
+
+        String systemPrompt = QwenPrompts.systemPrompt(QwenPrompts.toolsDef(1920, 1088, CoordinateType.RELATIVE), "x");
+        assertEquals(QwenPrompts.KEY_PRESSES_ENABLED, systemPrompt.contains("`key`"));
+        assertEquals(QwenPrompts.KEY_PRESSES_ENABLED, systemPrompt.contains("\"keys\""));
     }
 }

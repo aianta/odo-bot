@@ -18,6 +18,19 @@ also OdoBot's `experimentId`) and, per task, the **eval id** `<waTaskId>|OdoBotN
 
 File tools can't read outside odo-bot in this project; use the shell for the scheduler repo.
 
+**Fleet runs** (`wasched fleet`, tasks run on Arbutus workers): `wasched fleet` pulls every final file home during the
+run, into the same places as above, so the analysis is the same. Their trajectories go to the desktop's Postgres
+(the worker reaches it over Tailscale, e.g. `postgres://100.74.174.104:5432/odobot` in `report.md`, which is
+this machine's `odobot-postgres`), so a snapshot from the local OdoBot holds them. What differs:
+- `runs/<run-id>/fleet/`: `fleet.json`, `actions.jsonl`, `summary.md|json` (per repetition: status, attempts,
+  pass rate), and `<worker>.pulled.json`: every pulled file → sha256, keyed `events/…`, `screenshots/…`, `run/…`,
+  `logs/…`. To check the pull is complete, compare those keys against the local files.
+- `runs/<run-id>/workers/<worker>/run/` is the worker's own run folder (ledger, report, requests);
+  `workers/<worker>/logs/odobot.log` is the worker OdoBot's log. The top-level ledger and report are merged from these.
+- The run-wide tokens summary lands at `execution_events/<run-id>/results/<worker>/<run-id>-tokens.json`, not
+  `results/<run-id>-tokens.json`.
+- Repetitions: instance id = rep*100000 + task id; rep 0 keeps plain task ids.
+
 ## 1. Find the run and build the manifest
 
 The experiment name is not the run id: pick the newest `runs/wasched-<name>-*` that doesn't end in `-fake` (a dry run).

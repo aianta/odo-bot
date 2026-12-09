@@ -17,11 +17,27 @@ import io.vertx.core.json.JsonObject;
 public final class QwenPrompts {
 
     /**
+     * Whether the agent may press keys: the {@code key} action, and an Enter key press for each line break that
+     * {@code type} types. Off since 2026-12-09: key presses mostly leave no entity on the charted timeline (the
+     * single-site profiling run's Enter, Esc and Ctrl+A steps), and capturing them in the page would interfere with
+     * how typing is recorded. While off, the prompt does not mention {@code key} or its {@code keys} parameter, the
+     * parser refuses a {@code key} call as unsupported, and {@code type} inserts line breaks as text (textarea,
+     * contenteditable) or drops them (single-line input) without pressing Enter. Turning it back on restores the
+     * prompt byte for byte and the earlier behaviour.
+     */
+    public static final boolean KEY_PRESSES_ENABLED = false;
+
+    /**
+     * The {@code key} action's line of {@link #ACTION_DESCRIPTION}, only advertised while {@link #KEY_PRESSES_ENABLED}.
+     */
+    static final String KEY_ACTION_DESCRIPTION = """
+            * `key`: Press a key or a key combination on the focused element; the keys of a combination are pressed \
+            in order and released in reverse order.""";
+
+    /**
      * Adapted from INTERNAL_ACTION_DESCRIPTION_PROMPT to the actions OdoX can perform on a web page.
      */
-    static final String ACTION_DESCRIPTION = """
-            * `key`: Press a key or a key combination on the focused element; the keys of a combination are pressed \
-            in order and released in reverse order.
+    static final String ACTION_DESCRIPTION = (KEY_PRESSES_ENABLED ? KEY_ACTION_DESCRIPTION + "\n" : "") + """
             * `type`: Type a string of text into the focused element, replacing any selected text. Click the field \
             first. To choose an option of a drop-down list, click the list, then type the option's text.
             * `left_click`: Click the left mouse button on the element at the (x, y) pixel coordinate.
@@ -34,10 +50,22 @@ public final class QwenPrompts {
             asks for information.
             * `call_user`: Ask user for information or confirmation.""";
 
-    static final String[] ACTIONS = {
+    /**
+     * Every action the tool can offer, in the order the Python agent lists them.
+     */
+    static final String[] ALL_ACTIONS = {
             "key", "type", "left_click", "double_click", "triple_click", "scroll", "hscroll", "wait", "terminate",
             "call_user"
     };
+
+    /**
+     * The actions the tool advertises: {@link #ALL_ACTIONS}, without {@code key} unless {@link #KEY_PRESSES_ENABLED}.
+     */
+    static final String[] ACTIONS = java.util.Arrays.stream(ALL_ACTIONS)
+            .filter(action -> KEY_PRESSES_ENABLED || !"key".equals(action))
+            .toArray(String[]::new);
+
+    static final String KEYS_DESCRIPTION = "Required only by `action=key`. Supported: `enter`, `tab`, `esc`, `backspace`, `delete`, `space`, the arrow keys, `home`, `end`, `pageup`, `pagedown`, `ctrl+a`, `shift` combinations, and the keyboard shortcuts of the page itself. Browser and system shortcuts (e.g. `ctrl+t`, `ctrl+l`, `alt+tab`) and clipboard shortcuts (`ctrl+c`, `ctrl+v`, `ctrl+x`) are not available.";
 
     private QwenPrompts() {
     }
@@ -74,10 +102,13 @@ public final class QwenPrompts {
                 .put("action", new JsonObject()
                         .put("type", "string")
                         .put("description", ACTION_DESCRIPTION)
-                        .put("enum", new JsonArray(java.util.List.of(ACTIONS))))
-                .put("keys", new JsonObject()
-                        .put("type", "array")
-                        .put("description", "Required only by `action=key`. Supported: `enter`, `tab`, `esc`, `backspace`, `delete`, `space`, the arrow keys, `home`, `end`, `pageup`, `pagedown`, `ctrl+a`, `shift` combinations, and the keyboard shortcuts of the page itself. Browser and system shortcuts (e.g. `ctrl+t`, `ctrl+l`, `alt+tab`) and clipboard shortcuts (`ctrl+c`, `ctrl+v`, `ctrl+x`) are not available."))
+                        .put("enum", new JsonArray(java.util.List.of(ACTIONS))));
+        if (KEY_PRESSES_ENABLED) {
+            properties.put("keys", new JsonObject()
+                    .put("type", "array")
+                    .put("description", KEYS_DESCRIPTION));
+        }
+        properties
                 .put("text", new JsonObject()
                         .put("type", "string")
                         .put("description", "Required only by `action=type` and `action=call_user`."))

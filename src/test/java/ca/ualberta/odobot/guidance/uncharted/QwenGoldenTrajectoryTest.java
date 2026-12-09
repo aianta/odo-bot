@@ -70,7 +70,7 @@ class QwenGoldenTrajectoryTest {
         }
         for (Map<String, Object> call : calls) {
             Object action = call.get("action");
-            if (CHANGED_ACTIONS.contains(action)) {
+            if (CHANGED_ACTIONS.contains(action) || ("key".equals(action) && !QwenPrompts.KEY_PRESSES_ENABLED)) {
                 return true;
             }
             if ("key".equals(action) && QwenResponseParser.isReservedChord(

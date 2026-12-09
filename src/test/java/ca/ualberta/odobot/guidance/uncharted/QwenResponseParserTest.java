@@ -8,7 +8,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static ca.ualberta.odobot.guidance.uncharted.QwenPrompts.KEY_PRESSES_ENABLED;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class QwenResponseParserTest {
 
@@ -54,9 +57,34 @@ class QwenResponseParserTest {
     @Test
     void nestedArgumentsAreUnwrapped() {
         ParsedStep step = parse("""
-                <tool_call>{"name": "computer_use", "arguments": {"arguments": {"action": "key", "keys": ["Ctrl", "B"]}}}</tool_call>""");
+                <tool_call>{"name": "computer_use", "arguments": {"arguments": {"action": "wait", "time": 2}}}</tool_call>""");
+
+        assertEquals(new Wait(2.0), step.action());
+    }
+
+    @Test
+    void keyNamesAreNormalised() {
+        assumeTrue(KEY_PRESSES_ENABLED, "key presses are disabled");
+        ParsedStep step = parse("""
+                <tool_call>{"name": "computer_use", "arguments": {"action": "key", "keys": ["Ctrl", "B"]}}</tool_call>""");
 
         assertEquals(new KeyPress(List.of("ctrl", "b")), step.action());
+    }
+
+    @Test
+    void keyIsRefusedWhileKeyPressesAreDisabled() {
+        assumeFalse(KEY_PRESSES_ENABLED, "key presses are enabled");
+        for (String keys : List.of("[\"enter\"]", "\"ctrl+a\"", "\"ctrl+l\"")) {
+            ParsedStep step = parse("<tool_call>{\"name\": \"computer_use\", \"arguments\": {\"action\": \"key\", \"keys\": " + keys + "}}</tool_call>");
+            assertNull(step.action(), keys);
+            assertEquals(List.of("key is not available: key presses are disabled, click buttons to submit and use triple_click then type to replace text"),
+                    step.unsupported(), keys);
+            assertEquals(Terminal.NONE, step.terminal(), keys);
+        }
+
+        ParsedStep held = parse("<tool_call>{\"name\": \"computer_use\", \"arguments\": {\"action\": \"key_down\", \"keys\": [\"shift\"]}}</tool_call>");
+        assertEquals(List.of("key_down is not available: key presses are disabled, click buttons to submit and use triple_click then type to replace text"),
+                held.unsupported());
     }
 
     @Test
@@ -96,7 +124,19 @@ class QwenResponseParserTest {
                 <tool_call>{"name": "computer_use", "arguments": {"action": "type", "text": "a\\r\\nb\\n"}}</tool_call>""");
 
         // As in Python, the JSON -> XML -> parameter round trip strips the trailing newline, so no final Enter.
-        assertEquals(new TypeText("a\nb"), step.action());
+        assertEquals(new TypeText("a\nb", KEY_PRESSES_ENABLED), step.action());
+        assertEquals(KEY_PRESSES_ENABLED ? null : false, step.action().toJson().getBoolean("enterOnLineBreak"));
+    }
+
+    @Test
+    void typeTextOnlyEncodesEnterOnLineBreakWhenOff() {
+        assertFalse(new TypeText("a\nb").toJson().containsKey("enterOnLineBreak"));
+        assertTrue(new TypeText("a\nb").enterOnLineBreak);
+        assertEquals(false, new TypeText("a\nb", false).toJson().getBoolean("enterOnLineBreak"));
+        assertEquals(new TypeText("a\nb"), new TypeText("a\nb", true));
+        assertNotEquals(new TypeText("a\nb"), new TypeText("a\nb", false));
+        assertEquals("Performing typewrite action", QwenResponseParser.fallbackInstruction(new TypeText("\nb", false), Terminal.NONE),
+                "no Enter is pressed before the second line");
     }
 
     @Test
@@ -226,6 +266,7 @@ class QwenResponseParserTest {
             assertFalse(QwenResponseParser.isReservedChord(keys), keys.toString());
         }
 
+        assumeTrue(KEY_PRESSES_ENABLED, "key presses are disabled");
         ParsedStep step = parse("<tool_call>{\"name\": \"computer_use\", \"arguments\": {\"action\": \"key\", \"keys\": \"ctrl+l\"}}</tool_call>");
         assertNull(step.action());
         assertEquals(List.of("ctrl+l is a browser or system shortcut"), step.unsupported());
@@ -263,10 +304,12 @@ class QwenResponseParserTest {
                 <tool_call>{"name": "computer_use", "arguments": {"action": "key", "keys": ["enter"]}}</tool_call>
                 <tool_call>{"name": "computer_use", "arguments": {"action": "terminate", "status": "success"}}</tool_call>""");
 
-        assertEquals(new TypeText("Week 1"), step.action());
+        assertEquals(new TypeText("Week 1", KEY_PRESSES_ENABLED), step.action());
         assertEquals(List.of(
                 "mouse_move is not available: there is no cursor, click elements directly",
-                "key (only one action runs per step)"), step.unsupported());
+                KEY_PRESSES_ENABLED ? "key (only one action runs per step)"
+                        : "key is not available: key presses are disabled, click buttons to submit and use triple_click then type to replace text"),
+                step.unsupported());
         // A terminal call still ends the task after the action.
         assertEquals(Terminal.DONE, step.terminal());
     }
@@ -299,8 +342,12 @@ class QwenResponseParserTest {
     void theToolAdvertisesOnlyWebActions() {
         JsonObject tool = QwenPrompts.toolsDef(1920, 1088, CoordinateType.RELATIVE);
         JsonObject properties = tool.getJsonObject("function").getJsonObject("parameters").getJsonObject("properties");
-        assertEquals(List.of("key", "type", "left_click", "double_click", "triple_click", "scroll", "hscroll", "wait",
-                "terminate", "call_user"), properties.getJsonObject("action").getJsonArray("enum").getList());
+        List<String> actions = KEY_PRESSES_ENABLED
+                ? List.of("key", "type", "left_click", "double_click", "triple_click", "scroll", "hscroll", "wait", "terminate", "call_user")
+                : List.of("type", "left_click", "double_click", "triple_click", "scroll", "hscroll", "wait", "terminate", "call_user");
+        assertEquals(actions, properties.getJsonObject("action").getJsonArray("enum").getList());
+        assertEquals(KEY_PRESSES_ENABLED, properties.containsKey("keys"));
+        assertEquals(KEY_PRESSES_ENABLED, properties.getJsonObject("action").getString("description").contains("* `key`"));
         String description = tool.getJsonObject("function").getString("description")
                 + properties.getJsonObject("action").getString("description");
         for (String removed : List.of("mouse_move", "left_click_drag", "key_down", "right_click", "middle_click", "screenshot`", "take screenshots", "move the cursor")) {

@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
  *     <li>{@code scroll}/{@code hscroll} keep their coordinate and also read the amount from {@code scroll_amount}
  *     or {@code amount}.</li>
  *     <li>A multi-line {@code type} is one {@link TypeText} (Python splits it around Enter presses).</li>
+ *     <li>While {@link QwenPrompts#KEY_PRESSES_ENABLED} is off, {@code key} is refused as unsupported and a
+ *     {@link TypeText}'s line breaks press no Enter.</li>
  * </ul>
  */
 public final class QwenResponseParser {
@@ -45,6 +47,12 @@ public final class QwenResponseParser {
     private static final Set<String> FAILURE_STATUSES = Set.of("fail", "failed", "failure", "error", "infeasible");
 
     /**
+     * Why a key press is refused while {@link QwenPrompts#KEY_PRESSES_ENABLED} is off.
+     */
+    static final String KEY_PRESSES_DISABLED =
+            ": key presses are disabled, click buttons to submit and use triple_click then type to replace text";
+
+    /**
      * OSWorld actions that OdoX cannot execute in a web page, with the reason shown to the model.
      */
     private static final Map<String, String> REMOVED_ACTIONS = Map.of(
@@ -52,8 +60,8 @@ public final class QwenResponseParser {
             "left_mouse_down", ": dragging is not supported",
             "left_mouse_up", ": dragging is not supported",
             "left_click_drag", ": dragging is not supported",
-            "key_down", ": use `key` with the whole combination",
-            "key_up", ": use `key` with the whole combination",
+            "key_down", QwenPrompts.KEY_PRESSES_ENABLED ? ": use `key` with the whole combination" : KEY_PRESSES_DISABLED,
+            "key_up", QwenPrompts.KEY_PRESSES_ENABLED ? ": use `key` with the whole combination" : KEY_PRESSES_DISABLED,
             "right_click", ": context menus cannot be opened",
             "middle_click", ": new tabs cannot be opened"
     );
@@ -349,11 +357,13 @@ public final class QwenResponseParser {
                 }
                 case "type" -> {
                     Object text = params.get("text");
-                    add(new TypeText(text == null ? "" : pyStr(text)));
+                    add(new TypeText(text == null ? "" : pyStr(text), QwenPrompts.KEY_PRESSES_ENABLED));
                 }
                 case "key" -> {
                     List<String> keys = parseKeys(params.getOrDefault("keys", new JsonArray()), true);
-                    if (isReservedChord(keys)) {
+                    if (!QwenPrompts.KEY_PRESSES_ENABLED) {
+                        unsupported.add("key is not available" + KEY_PRESSES_DISABLED);
+                    } else if (isReservedChord(keys)) {
                         unsupported.add(String.join("+", keys) + " is a browser or system shortcut");
                     } else if (!keys.isEmpty()) {
                         add(new KeyPress(keys));
@@ -451,8 +461,8 @@ public final class QwenResponseParser {
             case DoubleClick a -> "Performing doubleClick action";
             case TripleClick a -> "Performing tripleClick action";
             // Python types each line separately and presses Enter between lines, so text that starts with a line break
-            // starts with a key press.
-            case TypeText a -> a.text.startsWith("\n") ? "Performing press action" : "Performing typewrite action";
+            // starts with a key press (unless line breaks press no Enter).
+            case TypeText a -> a.enterOnLineBreak && a.text.startsWith("\n") ? "Performing press action" : "Performing typewrite action";
             case KeyPress a -> a.isChord() ? "Performing hotkey action" : "Performing press action";
             case Scroll a -> "Performing scroll action";
             case HScroll a -> "Performing hscroll action";
