@@ -198,7 +198,9 @@ def db_section(db, run_id):
                         t.eval_types, t.collected_at, t.ended_at, t.final_url, t.agent_answer IS NOT NULL has_answer,
                         (SELECT COUNT(*) FROM agent_steps s WHERE s.trajectory_id = t.id) steps,
                         (SELECT COUNT(*) FROM agent_steps s WHERE s.trajectory_id = t.id
-                           AND s.emitted = 'uncharted_step' AND s.not_executed IS NULL) executed_steps,
+                           AND s.emitted = 'uncharted_step' AND s.not_executed IS NULL
+                           AND COALESCE(s.lost, 0) = 0) executed_steps,
+                        (SELECT COUNT(*) FROM agent_steps s WHERE s.trajectory_id = t.id AND s.lost = 1) lost_steps,
                         (SELECT COUNT(*) FROM agent_steps s WHERE s.trajectory_id = t.id
                            AND json_extract(s.action, '$.action') IN ('left_click', 'double_click', 'triple_click')) click_steps,
                         (SELECT COUNT(*) FROM timeline_entities e WHERE e.trajectory_id = t.id AND e.kind = 'ClickEvent') click_entities,
@@ -332,7 +334,8 @@ def main():
         "ledger_vs_db_eval_result_mismatch": [r["task"] for r in finals if r["trajectory_row"]
                                               and r["trajectory_row"]["eval_result"] != r.get("eval_result")],
         # agent_steps holds every model reply: executed steps, the terminal reply (emitted TaskComplete/GiveUp) and
-        # the reply past the step cap (not_executed). The ledger's steps counts executed steps only.
+        # the reply past the step cap (not_executed). The ledger's steps counts executed steps only, and OdoBot does not
+        # count a lost step (OdoX never reported it done in time, RequestManager.onInstructionLost), so neither does this.
         "ledger_steps_vs_db_executed_steps_mismatch": [(r["task"], r.get("steps"), r["trajectory_row"]["executed_steps"])
                                                        for r in finals if r["trajectory_row"]
                                                        and r.get("steps") != r["trajectory_row"]["executed_steps"]],

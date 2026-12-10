@@ -3,6 +3,7 @@ package ca.ualberta.odobot.guidance;
 import ca.ualberta.odobot.semanticflow.model.Observation;
 import io.vertx.core.Context;
 import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +39,9 @@ class UnchartedStepObserverTest {
         observer.quietPeriod = 150;
         observer.maxWait = 1000;
         observer.replyTimeout = 250;
+        //OdoX's settle wait does not stretch the reply timeout here, except where a test says so.
+        observer.settleMaxMs = 0;
+        observer.settleReplyMargin = 0;
     }
 
     @AfterEach
@@ -126,6 +130,60 @@ class UnchartedStepObserverTest {
         run(()->observer.onScreenshot(png(), LOCATION, null));
         Thread.sleep(100);
         assertTrue(observations.isEmpty(), "a late reply belongs to no step");
+    }
+
+    @Test
+    void theSettleResultReachesTheObservation() throws Exception {
+        run(()->observer.observe(step(1, click())));
+        waitUntil(()->requests.size() == 1);
+
+        JsonObject settle = new JsonObject().put("waitedMs", 3100).put("cappedOut", false).put("pending", new JsonArray());
+        run(()->observer.onScreenshot(png(), LOCATION, null, settle));
+        waitUntil(()->observations.size() == 1);
+        assertEquals(settle, observations.get(0).getSettle());
+
+        run(()->observer.observe(step(2, click())));
+        waitUntil(()->requests.size() == 2);
+        run(()->observer.onScreenshot(png(), LOCATION, null));
+        waitUntil(()->observations.size() == 2);
+        assertNull(observations.get(1).getSettle(), "OdoX did not wait");
+    }
+
+    @Test
+    void odoXIsNotAskedAgainWhileItWaitsForThePageToSettle() throws Exception {
+        //OdoX may hold its reply for up to settleMaxMs: a reply after replyTimeout but within that is not re-requested.
+        observer.settleMaxMs = 400;
+        observer.settleReplyMargin = 100;
+        assertEquals(500, observer.effectiveReplyTimeout());
+        run(()->observer.observe(step(1, click())));
+        waitUntil(()->requests.size() == 1);
+
+        Thread.sleep(350);
+        assertEquals(1, requests.size(), "asked again while OdoX was still settling");
+        run(()->observer.onScreenshot(png(), LOCATION, null,
+                new JsonObject().put("waitedMs", 340).put("cappedOut", false).put("pending", new JsonArray())));
+        waitUntil(()->observations.size() == 1);
+        Thread.sleep(300);
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    void byDefaultOdoXSettlesForUpTo30sAndIsAskedAgainOnlyAfterAMinute() {
+        UnchartedStepObserver defaults = new UnchartedStepObserver(vertx, ()->{}, o->{});
+        assertEquals(500, defaults.settleMs);
+        assertEquals(30000, defaults.settleMaxMs);
+        assertEquals(60000, defaults.replyTimeout);
+        assertEquals(60000, defaults.effectiveReplyTimeout());
+    }
+
+    @Test
+    void theReplyTimeoutIsNeverShorterThanTheSettleCap() {
+        observer.replyTimeout = 10000;
+        observer.settleMaxMs = 8000;
+        observer.settleReplyMargin = 2000;
+        assertEquals(10000, observer.effectiveReplyTimeout());
+        observer.settleMaxMs = 9000;
+        assertEquals(11000, observer.effectiveReplyTimeout());
     }
 
     @Test

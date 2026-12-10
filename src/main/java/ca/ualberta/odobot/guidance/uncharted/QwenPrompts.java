@@ -20,7 +20,8 @@ public final class QwenPrompts {
      * Whether the agent may press keys: the {@code key} action, and an Enter key press for each line break that
      * {@code type} types. Off since 2026-12-09: key presses mostly leave no entity on the charted timeline (the
      * single-site profiling run's Enter, Esc and Ctrl+A steps), and capturing them in the page would interfere with
-     * how typing is recorded. While off, the prompt does not mention {@code key} or its {@code keys} parameter, the
+     * how typing is recorded. While off, the prompt does not mention {@code key} or its {@code keys} parameter and
+     * tells the model that a {@code \n} typed does not press Enter ({@link #TYPE_LINE_BREAK_NOTE}), the
      * parser refuses a {@code key} call as unsupported, and {@code type} inserts line breaks as text (textarea,
      * contenteditable) or drops them (single-line input) without pressing Enter. Turning it back on restores the
      * prompt byte for byte and the earlier behaviour.
@@ -35,11 +36,26 @@ public final class QwenPrompts {
             in order and released in reverse order.""";
 
     /**
+     * The {@code type} action's line of {@link #ACTION_DESCRIPTION}.
+     */
+    static final String TYPE_ACTION_DESCRIPTION = """
+            * `type`: Type a string of text into the focused element, replacing any selected text. Click the field \
+            first. To choose an option of a drop-down list, click the list, then type the option's text.""";
+
+    /**
+     * Appended to the {@code type} line while {@link #KEY_PRESSES_ENABLED} is off. The model tends to "press Enter" by
+     * typing {@code \n}: the parser strips a trailing line break (as the Python agent does), so that types an empty
+     * string, and no line break presses Enter (see {@code TypeText.enterOnLineBreak}).
+     */
+    static final String TYPE_LINE_BREAK_NOTE = """
+            A `\\n` in the text does not press Enter: typing only `\\n` types an empty string, and a line break in a \
+            single-line field is dropped. To submit a form or search, click its button.""";
+
+    /**
      * Adapted from INTERNAL_ACTION_DESCRIPTION_PROMPT to the actions OdoX can perform on a web page.
      */
-    static final String ACTION_DESCRIPTION = (KEY_PRESSES_ENABLED ? KEY_ACTION_DESCRIPTION + "\n" : "") + """
-            * `type`: Type a string of text into the focused element, replacing any selected text. Click the field \
-            first. To choose an option of a drop-down list, click the list, then type the option's text.
+    static final String ACTION_DESCRIPTION = (KEY_PRESSES_ENABLED ? KEY_ACTION_DESCRIPTION + "\n" : "")
+            + TYPE_ACTION_DESCRIPTION + (KEY_PRESSES_ENABLED ? "" : " " + TYPE_LINE_BREAK_NOTE) + "\n" + """
             * `left_click`: Click the left mouse button on the element at the (x, y) pixel coordinate.
             * `double_click`: Double-click the left mouse button on the element at the (x, y) pixel coordinate.
             * `triple_click`: Select all the text of the field at the (x, y) pixel coordinate, e.g. to replace it with `type`.

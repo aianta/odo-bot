@@ -134,7 +134,10 @@ Join the scheduler side with `ledger task_finished` (task + attempt) → `task_s
   steps have no ClickEvent and no `spatial` link (the manifest's `click_steps_without_click_events`). Don't read a
   missing link as the model missing its target there.
 - **Step counts:** the ledger's `steps` counts executed steps; `agent_steps` adds the terminal reply and, at the step
-  cap, one reply marked `not_executed`.
+  cap, one reply marked `not_executed`. A step with `lost = 1` was sent, but OdoX did not report it done within the
+  limit (31 s), so OdoBot did not count it (`RequestManager.onInstructionLost`). The manifest's `executed_steps` leaves it
+  out too and reports it as `lost_steps`. A lost step is usually a late `EXECUTE_DONE`, held up behind a large backlog of
+  events on OdoX's socket (e.g. hundreds of `DOM_EFFECT`s with full-page snapshots while a Magento admin grid renders).
 - **Sensitive data:** `NETWORK_EVENT` request headers carry session cookies of the WebArena apps; `requests/` and
   `config.snapshot.json` are masked. Check before sharing anything outside the machine.
 - **Runs before 2026-10-23** have no model reasoning; runs before 2026-10-26 log clicks under older event names

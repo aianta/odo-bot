@@ -54,7 +54,8 @@ public class TrajectoryWriterTest {
         processor.process(networkEvent(2_040, "POST", "http://shop.test/admin/catalog/product/save/")); //4
         ledger.done(1, 2_050, "ok", null, new JsonObject().put("tagName", "button").put("id", "save"));
         Observation afterClick = new Observation(Observation.Trigger.UNCHARTED_ACTION, null, BASE_URI,
-                Screenshot.fromBase64(png(400, 300, Color.GRAY)), 3_000, 1, "exec-1", snapshot("after click"));
+                Screenshot.fromBase64(png(400, 300, Color.GRAY)), 3_000, 1, "exec-1", snapshot("after click"))
+                .setSettle(new JsonObject().put("waitedMs", 2600).put("cappedOut", false).put("pending", new JsonArray()));
         processor.addUnchartedObservation(afterClick);
         ledger.observed(1, afterClick, 3_000, processor.lastEventIndex());
         ledger.assessChartedCoverage(1, processor);
@@ -143,6 +144,11 @@ public class TrajectoryWriterTest {
         assertEquals(rows.get("charted:0").getString("screenshot_path"), rows.get("uncharted:0").getString("screenshot_path"));
         assertEquals("server", rows.get("uncharted:1").getString("clock"));
         assertEquals(1, rows.get("uncharted:1").getJsonObject("details").getInteger("stepNumber"));
+        //How long OdoX waited for the page to settle is kept with the observation; an observation without one has none.
+        assertEquals(new JsonObject().put("waitedMs", 2600).put("cappedOut", false).put("pending", new JsonArray()),
+                rows.get("uncharted:1").getJsonObject("details").getJsonObject("settle"));
+        assertFalse(rows.get("uncharted:2").getJsonObject("details").containsKey("settle"));
+        assertFalse(rows.get("charted:0").getJsonObject("details").containsKey("settle"));
 
         for (String file : staged.files()) {
             assertTrue(Files.isRegularFile(folder.resolve(file)), file);

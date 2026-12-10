@@ -264,6 +264,10 @@ public final class TrajectoryWriter {
                             .put("triggerDetails", observation.getTriggerDetails())
                             .put("stepNumber", observation.getStepNumber())
                             .put("instructionId", observation.getInstructionId());
+                    if (observation.getSettle() != null) {
+                        //How long OdoX waited for the page to settle before observing it: {waitedMs, cappedOut, pending}.
+                        details.put("settle", observation.getSettle());
+                    }
                 }
                 case ClickEvent click -> {
                     screenshot = click.getScreenshot();

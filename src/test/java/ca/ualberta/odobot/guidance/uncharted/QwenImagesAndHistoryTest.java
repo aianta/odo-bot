@@ -128,7 +128,10 @@ class QwenImagesAndHistoryTest {
             JsonObject action = properties.getJsonObject("action");
             String keyLine = QwenPrompts.KEY_ACTION_DESCRIPTION + "\n";
             assertTrue(action.getString("description").startsWith(keyLine));
-            action.put("description", action.getString("description").substring(keyLine.length()));
+            String withoutKey = action.getString("description").substring(keyLine.length());
+            assertTrue(withoutKey.startsWith(QwenPrompts.TYPE_ACTION_DESCRIPTION + "\n"));
+            action.put("description", withoutKey.replace(QwenPrompts.TYPE_ACTION_DESCRIPTION + "\n",
+                    QwenPrompts.TYPE_ACTION_DESCRIPTION + " " + QwenPrompts.TYPE_LINE_BREAK_NOTE + "\n"));
             action.getJsonArray("enum").remove("key");
             assertNotNull(properties.remove("keys"));
         }
@@ -139,5 +142,8 @@ class QwenImagesAndHistoryTest {
         String systemPrompt = QwenPrompts.systemPrompt(QwenPrompts.toolsDef(1920, 1088, CoordinateType.RELATIVE), "x");
         assertEquals(QwenPrompts.KEY_PRESSES_ENABLED, systemPrompt.contains("`key`"));
         assertEquals(QwenPrompts.KEY_PRESSES_ENABLED, systemPrompt.contains("\"keys\""));
+        //While key presses are off, the model is told a typed \n presses no Enter (escaped once more in the tool JSON).
+        assertEquals(!QwenPrompts.KEY_PRESSES_ENABLED,
+                systemPrompt.contains("A `\\\\n` in the text does not press Enter: typing only `\\\\n` types an empty string"));
     }
 }

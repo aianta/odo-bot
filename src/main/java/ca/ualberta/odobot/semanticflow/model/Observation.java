@@ -25,6 +25,7 @@ public class Observation implements TimelineEntity{
     private final Integer stepNumber;
     private final String instructionId;
     private final String domSnapshot;
+    private JsonObject settle;
 
     /**
      * @param triggerDetails the uncharted action that triggered the observation, or null.
@@ -109,6 +110,20 @@ public class Observation implements TimelineEntity{
      */
     public String getDomSnapshot(){
         return domSnapshot;
+    }
+
+    /**
+     * @return how long OdoX waited for the page to settle before it made this observation, as its SCREENSHOT reply said:
+     * {@code {waitedMs, cappedOut, pending}} (see odo-sight's pageActivity.js). Null if OdoX did not wait, e.g. for the
+     * {@link Trigger#START_TRANSMISSION} observation.
+     */
+    public JsonObject getSettle(){
+        return settle;
+    }
+
+    public Observation setSettle(JsonObject settle){
+        this.settle = settle;
+        return this;
     }
 
     @Override

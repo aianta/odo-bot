@@ -79,11 +79,14 @@ public class EventConnectionManager extends AbstractConnectionManager implements
     }
 
     private void requestScreenshot(){
+        //OdoX waits for the page to settle before capturing it, see UnchartedStepObserver.
         request(new JsonObject()
                 .put("type", "GET_SCREENSHOT")
-                .put("source", SOURCE))
+                .put("source", SOURCE)
+                .put("settleMs", stepObserver.settleMs)
+                .put("settleMaxMs", stepObserver.settleMaxMs))
                 .onSuccess(reply->stepObserver.onScreenshot(reply.getString("screenshot"), reply.getString("userLocation"),
-                        reply.getString("domSnapshot")));
+                        reply.getString("domSnapshot"), reply.getValue("settle") instanceof JsonObject settle ? settle : null));
     }
 
 

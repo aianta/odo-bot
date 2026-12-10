@@ -21,6 +21,15 @@ import java.util.function.Consumer;
  * taken after the step, once the page has settled, whatever events the step produced, including none. A page that never
  * goes quiet is screenshotted after {@link #maxWait}.</p>
  *
+ * <p>A quiet event stream does not mean the page is done: OdoX sends a request's NETWORK_EVENT only once it completes,
+ * so a slow navigation or XHR looks quiet while it is in flight. So OdoX, on GET_SCREENSHOT, first waits for the
+ * observed tab to settle and only then captures it (odo-sight's {@code scripts/pageActivity.js}). The tab is busy while
+ * a top-frame navigation is pending, or a relevant request is in flight: one of that tab's, to an http(s) URL on the
+ * target host (the check charted NETWORK_EVENTs use, OdoBot's own hosts excluded), of any type but websocket, media,
+ * beacon, ping, csp_report and speculative, not yet completed or failed, and under 60 s old. Once the tab has been idle
+ * for {@link #settleMs} it is captured, after {@link #settleMaxMs} in any case. This does not change which requests are
+ * charted. The reply says how long that took, which the {@link Observation} keeps ({@link Observation#getSettle()}).</p>
+ *
  * <p>Calls must come from a single Vert.x context; the timers it sets run there too.</p>
  */
 public class UnchartedStepObserver {
@@ -43,9 +52,29 @@ public class UnchartedStepObserver {
     public long maxWait = 15000;
 
     /**
-     * How long, in milliseconds, to wait for OdoX's reply to a screenshot request before asking again.
+     * How long, in milliseconds, to wait for OdoX's reply to a screenshot request before asking again: a minute, well
+     * past OdoX's longest wait for the page to settle ({@link #settleMaxMs}), so OdoX is not asked again while it is
+     * still waiting. Never less than {@link #settleMaxMs} plus {@link #settleReplyMargin} in any case.
      */
-    public long replyTimeout = 10000;
+    public long replyTimeout = 60000;
+
+    /**
+     * How long, in milliseconds, OdoX's observed tab must stay idle (no navigation pending, no relevant request in
+     * flight) before OdoX captures it. Sent with GET_SCREENSHOT.
+     */
+    public long settleMs = 500;
+
+    /**
+     * How long, in milliseconds, OdoX waits at most for the observed tab to settle before capturing it anyway. Sent with
+     * GET_SCREENSHOT. Raised from 8 s to 30 s on 2026-12-09, as slow Magento admin pages (e.g. a product edit page)
+     * were still loading at 8 s. Keep it below {@link #replyTimeout}; the reply timeout is stretched if it is not.
+     */
+    public long settleMaxMs = 30000;
+
+    /**
+     * Time, in milliseconds, allowed for OdoX's capture and reply on top of {@link #settleMaxMs}.
+     */
+    public long settleReplyMargin = 2000;
 
     /**
      * How many times a screenshot is requested before giving up on the step.
@@ -109,6 +138,18 @@ public class UnchartedStepObserver {
      * @param domSnapshot the page's DOM snapshot taken with the screenshot, or null.
      */
     public void onScreenshot(String base64Screenshot, String userLocation, String domSnapshot){
+        onScreenshot(base64Screenshot, userLocation, domSnapshot, null);
+    }
+
+    /**
+     * OdoX's reply to a screenshot request.
+     * @param base64Screenshot the screenshot, or null.
+     * @param userLocation the url of the active tab, or null.
+     * @param domSnapshot the page's DOM snapshot taken with the screenshot, or null.
+     * @param settle how long OdoX waited for the page to settle first, {@code {waitedMs, cappedOut, pending}}, or null if
+     *               it did not.
+     */
+    public void onScreenshot(String base64Screenshot, String userLocation, String domSnapshot, JsonObject settle){
         if(step == null || screenshotRequests == 0){
             log.warn("Got a screenshot that no uncharted step is waiting for, ignoring it.");
             return;
@@ -116,9 +157,18 @@ public class UnchartedStepObserver {
         cancelTimer();
         Observation observation = new Observation(Observation.Trigger.UNCHARTED_ACTION, step.getJsonObject("unchartedAction"),
                 userLocation, Screenshot.fromBase64(base64Screenshot), System.currentTimeMillis(),
-                step.getInteger("step"), step.getString("id"), domSnapshot);
+                step.getInteger("step"), step.getString("id"), domSnapshot).setSettle(settle);
         if(domSnapshot == null){
             log.warn("OdoX observed uncharted step {} without a DOM snapshot.", step.getValue("step"));
+        }
+        if(settle == null){
+            log.info("OdoX did not wait for the page to settle before observing uncharted step {}.", step.getValue("step"));
+        }else if(settle.getBoolean("cappedOut", false)){
+            log.warn("OdoX observed uncharted step {} while the page was still busy after {} ms: {}", step.getValue("step"),
+                    settle.getValue("waitedMs"), settle.getValue("pending"));
+        }else{
+            log.info("OdoX waited {} ms for the page to settle before observing uncharted step {}.", settle.getValue("waitedMs"),
+                    step.getValue("step"));
         }
         log.info("Observed uncharted step {} {} ms after it was done.", step.getValue("step"), observation.timestamp() - doneAt);
         step = null;
@@ -158,7 +208,14 @@ public class UnchartedStepObserver {
         }
         screenshotRequests++;
         requestScreenshot.run();
-        schedule(replyTimeout);
+        schedule(effectiveReplyTimeout());
+    }
+
+    /**
+     * {@link #replyTimeout}, stretched to cover OdoX's wait for the page to settle.
+     */
+    long effectiveReplyTimeout(){
+        return Math.max(replyTimeout, settleMaxMs + settleReplyMargin);
     }
 
     private void cancelTimer(){
