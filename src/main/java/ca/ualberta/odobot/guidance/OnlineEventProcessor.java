@@ -39,12 +39,14 @@ public class OnlineEventProcessor {
 
     private Map<Consumer<TimelineEntity>, Predicate<TimelineEntity>> listeners = new HashMap<>();
 
-    private JsonMapper<ClickEvent> clickEventMapper = new LogUIClickEventMapper();
-    private JsonMapper<SelectEvent> selectEventJsonMapper = new LogUISelectEventMapper();
+    //Clicks, selects and input changes each carry a whole page, and nothing reads it during a live run, so it is not kept:
+    //their elements are detached copies. The trajectory keeps the raw page, see domSnapshots.
+    private JsonMapper<ClickEvent> clickEventMapper = new LogUIClickEventMapper(false);
+    private JsonMapper<SelectEvent> selectEventJsonMapper = new LogUISelectEventMapper(false);
     //DOM effects can arrive many times a second, and nothing reads their parsed pages during a live run, so they are not parsed.
     private JsonMapper<DomEffect> domEffectMapper = new LogUIDomEffectMapper(false);
     private JsonMapper<NetworkEvent> networkEventMapper = new LogUINetworkEventMapper();
-    private JsonMapper<InputChange> inputChangeMapper = new LogUIInputChangeMapper();
+    private JsonMapper<InputChange> inputChangeMapper = new LogUIInputChangeMapper(false);
     private OnlineTimeline line = new OnlineTimeline();
 
     /**

@@ -220,8 +220,15 @@ public class Qwen38Agent extends UnchartedAgent {
         String systemPrompt = QwenPrompts.systemPrompt(toolsDef, config.collapseText());
         String instructionPrompt = QwenPrompts.instructionPrompt(task.getString("task"), previousActions);
 
-        return QwenHistory.buildMessages(systemPrompt, instructionPrompt, screenshots, responses,
+        JsonArray messages = QwenHistory.buildMessages(systemPrompt, instructionPrompt, screenshots, responses,
                 startStep, totalSteps, foldedPrefixK, config.collapseText());
+        //Steps before the first one shown with its image are never shown with it again, as startStep and foldedPrefixK
+        //only grow, so their screenshots are dropped.
+        int firstImageStep = Math.max(startStep, foldedPrefixK + 1);
+        for (int i = 0; i < firstImageStep - 1 && i < screenshots.size(); i++) {
+            screenshots.set(i, null);
+        }
+        return messages;
     }
 
     private void onModelAnswer(Context context, BufferedImage image, ModelAnswer answer, int originalWidth, int originalHeight) {
@@ -355,11 +362,13 @@ public class Qwen38Agent extends UnchartedAgent {
             log.warn("Could not get a screenshot from {}: {}", entity.getClass().getSimpleName(), e.getMessage());
             return null;
         }
-        if (screenshot == null || screenshot.getImage() == null) {
+        //Screenshots are kept encoded, see Screenshot: decode once.
+        BufferedImage image = screenshot == null ? null : screenshot.getImage();
+        if (image == null) {
             log.warn("{} carries no screenshot, ignoring it.", entity.getClass().getSimpleName());
             return null;
         }
-        return screenshot.getImage();
+        return image;
     }
 
     private void writeTrajectory(Context context, ModelAnswer answer, String response, ParsedStep parsed,

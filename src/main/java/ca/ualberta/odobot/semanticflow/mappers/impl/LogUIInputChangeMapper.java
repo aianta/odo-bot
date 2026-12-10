@@ -17,12 +17,26 @@ public class LogUIInputChangeMapper extends JsonMapper<InputChange> {
 
     private static final Logger log = LoggerFactory.getLogger(LogUIInputChangeMapper.class);
 
+    private final boolean keepDom;
+
+    public LogUIInputChangeMapper(){
+        this(true);
+    }
+
+    /**
+     * @param keepDom whether to parse and keep the page snapshot. A snapshot is a whole page, so a live run that keeps one
+     *                per input change holds many parsed pages. Without it, {@link InputChange#getDomSnapshot()} is null. The
+     *                input element is unaffected: it is parsed from the event's own copy of the element either way.
+     */
+    public LogUIInputChangeMapper(boolean keepDom){
+        this.keepDom = keepDom;
+    }
+
     @Override
     public InputChange map(JsonObject event) {
 
         JsonObject eventDetails = event.getJsonObject("eventDetails");
         JsonObject elementData = new JsonObject(eventDetails.getString("element"));
-        JsonObject domData = new JsonObject(eventDetails.getString("domSnapshot"));
         JsonArray metadata = event.getJsonArray("metadata");
 
         Element element = extractElement(elementData.getString("outerHTML"));
@@ -73,7 +87,10 @@ public class LogUIInputChangeMapper extends JsonMapper<InputChange> {
             result.setValue(getMetadataValue("fieldValue", metadata));
         }
 
-        result.setDomSnapshot(Jsoup.parse(domData.getString("outerHTML")));
+        if(keepDom){
+            JsonObject domData = new JsonObject(eventDetails.getString("domSnapshot"));
+            result.setDomSnapshot(Jsoup.parse(domData.getString("outerHTML")));
+        }
         result.setXpath(eventDetails.getString("xpath"));
         result.setTag(elementData.getString("localName"));
         result.setBaseURI(elementData.getString("baseURI"));

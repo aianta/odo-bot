@@ -9,22 +9,28 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 
+/**
+ * A screenshot, kept as the encoded image it arrived as (a PNG from OdoX). A decoded 1280x867 RGBA screenshot takes about
+ * 4.2 MiB of heap against about 115 KB encoded, and a task's timeline holds dozens of them, so the image is decoded only
+ * when asked for.
+ *
+ * <p>{@link #getImage()} decodes on every call: fetch the image once and reuse it.</p>
+ */
 public class Screenshot {
 
     private static final Logger log = LoggerFactory.getLogger(Screenshot.class);
 
-    private BufferedImage image;
+    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+
+    private final byte[] encoded;
 
     public Screenshot(String base64){
-        byte [] imageBytes = Base64.getDecoder().decode(base64);
-        try(ByteArrayInputStream bais = new ByteArrayInputStream(imageBytes)) {
-            image = ImageIO.read(bais);
-        } catch (IOException e) {
-            log.error("Error while reading screenshot image", e);
-        }
+        encoded = Base64.getDecoder().decode(base64);
     }
 
     /**
@@ -36,6 +42,7 @@ public class Screenshot {
     }
 
     public BufferedImage crop(BoundingBox boundingBox){
+        BufferedImage image = getImage();
         if(image==null){
             log.error("Cannot crop because image is null");
             return null;
@@ -49,11 +56,33 @@ public class Screenshot {
         return croppedImage;
     }
 
+    /**
+     * Decodes the screenshot. Each call decodes it again and returns a new image.
+     *
+     * @return the decoded image, or null if it cannot be read.
+     */
     public BufferedImage getImage(){
-        return image;
+        try(ByteArrayInputStream bais = new ByteArrayInputStream(encoded)) {
+            BufferedImage image = ImageIO.read(bais);
+            if(image == null){
+                log.error("Error while reading screenshot image: no reader for its format");
+            }
+            return image;
+        } catch (IOException e) {
+            log.error("Error while reading screenshot image", e);
+            return null;
+        }
     }
 
+    /**
+     * @return the screenshot as a PNG: the bytes it arrived as if it is a PNG, otherwise the image re-encoded as one, or
+     * null if it cannot be read.
+     */
     public byte[] asBytes(){
+        if(isPng()){
+            return encoded.clone();
+        }
+        BufferedImage image = getImage();
         if(image==null){
             log.error("Cannot get image as bytes because image is null");
             return null;
@@ -68,8 +97,24 @@ public class Screenshot {
         }
     }
 
+    private boolean isPng(){
+        return encoded.length >= PNG_SIGNATURE.length
+                && Arrays.equals(encoded, 0, PNG_SIGNATURE.length, PNG_SIGNATURE, 0, PNG_SIGNATURE.length);
+    }
+
     public File saveToPath(Path path){
-        return saveToPath(image, path);
+        byte[] png = asBytes();
+        if(png == null){
+            log.error("Cannot save image to {} because image is null", path.toString());
+            return null;
+        }
+        try{
+            Files.write(path, png);
+            return path.toFile();
+        } catch (IOException e) {
+            log.error("Error while saving screenshot!", e);
+            return null;
+        }
     }
 
     public static File saveToPath(BufferedImage tgtImage, Path path){

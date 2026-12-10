@@ -367,14 +367,16 @@ public final class TrajectoryWriter {
             if (bbox != null) {
                 row.put("bbox", bbox.toJson());
             }
-            if (screenshot != null && screenshot.getImage() != null) {
+            //Screenshots are kept encoded, see Screenshot: decode once.
+            BufferedImage image = screenshot == null ? null : screenshot.getImage();
+            if (image != null) {
                 String fileName = fileName(timeline, position, row);
                 row.put("screenshot_path", screenshot(screenshot, fileName + ".png"));
                 if (bbox != null) {
-                    JsonObject cropBox = cropBox(screenshot.getImage(), bbox, CROP_PADDING);
+                    JsonObject cropBox = cropBox(image, bbox, CROP_PADDING);
                     if (cropBox != null) {
                         String cropFile = fileName + "-crop.png";
-                        writeCrop(screenshot.getImage(), cropBox, cropFile);
+                        writeCrop(image, cropBox, cropFile);
                         row.put("crop_path", committed(cropFile)).put("crop_box", cropBox);
                     }
                 }
@@ -528,10 +530,13 @@ public final class TrajectoryWriter {
             if (action == null || !POINTER_ACTIONS.contains(action.getString("action"))
                     || action.getValue("x") == null || action.getValue("y") == null
                     || !(trace.inputObservation() instanceof Observation observation)
-                    || observation.getScreenshot() == null || observation.getScreenshot().getImage() == null) {
+                    || observation.getScreenshot() == null) {
                 return;
             }
             BufferedImage image = observation.getScreenshot().getImage();
+            if (image == null) {
+                return;
+            }
             int half = ACTION_CROP_SIZE / 2;
             JsonObject box = clamp(image, (int) Math.round(action.getDouble("x")) - half, (int) Math.round(action.getDouble("y")) - half,
                     ACTION_CROP_SIZE, ACTION_CROP_SIZE);
@@ -558,9 +563,22 @@ public final class TrajectoryWriter {
             if (existing != null) {
                 return committed(existing);
             }
-            writePng(screenshot.getImage(), fileName);
+            //The screenshot as it arrived (a PNG), rather than decoded and encoded again.
+            byte[] png = screenshot.asBytes();
+            if (png == null) {
+                throw new IOException("Screenshot " + fileName + " cannot be read");
+            }
+            writeBytes(png, fileName);
             screenshotFiles.put(screenshot, fileName);
             return committed(fileName);
+        }
+
+        private void writeBytes(byte[] bytes, String fileName) throws IOException {
+            if (folder == null) {
+                return;
+            }
+            Files.write(folder.resolve(fileName), bytes);
+            files.add(fileName);
         }
 
         private void writeCrop(BufferedImage image, JsonObject box, String fileName) throws IOException {
